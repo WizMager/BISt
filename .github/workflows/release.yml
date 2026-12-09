@@ -28,4 +28,19 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="bist-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
-          gh release create "$tag" BISt.zip BISt-Helper.zip lists/*.json --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "BISt · $(date -u +%F)" --notes "Общий JSON для всех классов с Wowhead и wowtbc.gg: https://github.com/$GITHUB_REPOSITORY/releases/latest/download/bist-all.json"
+          gh release create "$tag" BISt.zip BISt-Helper.zip lists/*.json --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "BISt · $(date -u +%F)" --notes "[Открыть общий JSON в браузере](https://raw.githubusercontent.com/$GITHUB_REPOSITORY/data/bist-all.json)"
+      - name: Publish the same JSON for copying in the browser
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          repo="repos/$GITHUB_REPOSITORY"
+          ref=$(gh api "$repo/git/matching-refs/heads/data" --jq '.[] | select(.ref == "refs/heads/data") | .ref')
+          if [[ -z "$ref" ]]; then
+            gh api -X POST "$repo/git/refs" -f ref=refs/heads/data -f sha="$GITHUB_SHA" --silent
+          fi
+          sha=$(gh api "$repo/contents?ref=data" --jq '.[] | select(.name == "bist-all.json") | .sha')
+          if [[ "$sha" != "$(git hash-object lists/bist-all.json)" ]]; then
+            jq -n --arg sha "$sha" --rawfile json lists/bist-all.json \
+              '{branch:"data",message:"Update published BiS data",content:($json|@base64)} + (if $sha == "" then {} else {sha:$sha} end)' |
+              gh api -X PUT "$repo/contents/bist-all.json" --input - --silent
+          fi
