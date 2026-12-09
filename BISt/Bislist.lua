@@ -50,7 +50,7 @@ local function getZebra()
     local t = zebraPool[zebraN]
     if not t then
         t = content:CreateTexture(nil, "BACKGROUND")
-        t:SetColorTexture(C.rowAlt[1], C.rowAlt[2], C.rowAlt[3], C.rowAlt[4])
+        W.color(t, "SetColorTexture", C.rowAlt)
         zebraPool[zebraN] = t
     end
     t:Show()
@@ -69,7 +69,7 @@ local function newItemButton()
     btn.tex:SetPoint("TOPLEFT", 2, -2)
     btn.tex:SetPoint("BOTTOMRIGHT", -2, 2)
     btn.tex:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-    W.roundIcon(btn, btn.tex)
+    W.roundIcon(btn, btn.tex, true)
     btn.check = btn:CreateTexture(nil, "OVERLAY")
     btn.check:SetSize(18, 18)
     btn.check:SetPoint("BOTTOMRIGHT", 3, -3)
@@ -95,7 +95,7 @@ local function clearItem(btn)
     btn.tex:SetTexture(nil)
     btn.check:Hide()
     btn.boe:Hide()
-    btn.rim:SetVertexColor(unpack(C.border))
+    W.color(btn.rim, "SetVertexColor", C.border)
     btn:SetScript("OnEnter", nil)
     btn:SetScript("OnLeave", nil)
     btn:SetScript("OnClick", nil)
@@ -125,6 +125,7 @@ local function fillItemButton(btn, item_id, withCheck)
         local bindType = info[14]
         local qc = quality and ITEM_QUALITY_COLORS[quality]
         if qc then
+            W.releaseColor(btn.rim)
             btn.rim:SetVertexColor(qc.r, qc.g, qc.b)
         end
         if bindType == 2 then btn.boe:Show() end
@@ -151,7 +152,7 @@ local function getEnhIcon()
         b.tex:SetPoint("TOPLEFT", 1, -1)
         b.tex:SetPoint("BOTTOMRIGHT", -1, 1)
         b.tex:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-        W.roundIcon(b, b.tex)
+        W.roundIcon(b, b.tex, true)
         enhPool[enhN] = b
     end
     b.tex:SetTexture(nil)
@@ -254,10 +255,10 @@ local function drawItems(slot, top, row)
         slider:SetSize(201, 15)
         local track = slider:CreateTexture(nil, "BACKGROUND")
         track:SetPoint("LEFT"); track:SetPoint("RIGHT"); track:SetHeight(3)
-        track:SetColorTexture(unpack(C.border))
+        W.color(track, "SetColorTexture", C.border)
         local thumb = slider:CreateTexture(nil, "ARTWORK")
         thumb:SetSize(24, 8)
-        thumb:SetColorTexture(C.accent[1], C.accent[2], C.accent[3], 1)
+        W.color(thumb, "SetColorTexture", C.accent)
         slider:SetThumbTexture(thumb)
         slider:SetValueStep(1)
         if slider.SetObeyStepOnDrag then slider:SetObeyStepOnDrag(true) end
@@ -426,7 +427,7 @@ local function saveWindow()
 end
 
 local function buildWindow()
-    local f = CreateFrame("Frame", "BIStMainFrame", UIParent)
+    local f = CreateFrame("Frame", "BIStMainFrame", UIParent, "BackdropTemplate")
     main_frame = f
     f:SetSize(WIDTH, (BIStAddon.db.char.bis_list_window and BIStAddon.db.char.bis_list_window.height) or 560)
     f:SetFrameStrata("HIGH")
@@ -451,13 +452,13 @@ local function buildWindow()
     local header = CreateFrame("Frame", nil, f)
     local enamel = header:CreateTexture(nil, "BACKGROUND")
     enamel:SetAllPoints()
-    enamel:SetTexture(W.art .. "enamel.tga")
+    W.header(enamel)
     header:SetPoint("TOPLEFT", 2, -2); header:SetPoint("TOPRIGHT", -2, -2); header:SetHeight(50)
     header:EnableMouse(true)
     header:SetScript("OnMouseDown", function() f:StartMoving() end)
     header:SetScript("OnMouseUp", function() f:StopMovingOrSizing(); saveWindow() end)
     local hbot = header:CreateTexture(nil, "BORDER")
-    hbot:SetColorTexture(C.border[1], C.border[2], C.border[3], 1)
+    W.color(hbot, "SetColorTexture", C.border)
     hbot:SetPoint("BOTTOMLEFT"); hbot:SetPoint("BOTTOMRIGHT"); hbot:SetHeight(1)
 
     local icon = header:CreateTexture(nil, "ARTWORK")
@@ -496,7 +497,7 @@ local function buildWindow()
     srcWrap:SetSize(150, 24)
     srcWrap:SetPoint("RIGHT", gear, "LEFT", -8, 0)
     local function srcButton(key)
-        local b = CreateFrame("Button", nil, srcWrap)
+        local b = CreateFrame("Button", nil, srcWrap, "BackdropTemplate")
         b:SetSize(74, 24)
         W.skin(b, "control", 7)
         b.label = W.text(b, 12, C.textSecond); b.label:SetPoint("CENTER")
@@ -517,10 +518,10 @@ local function buildWindow()
             local active = BIStAddon.db.char.data_source == b.key
             if active then
                 W.skin(b, "active", 7)
-                b.label:SetTextColor(0.14, 0.11, 0.05, 1)
+                W.color(b.label, "SetTextColor", C.activeText)
             else
                 W.skin(b, "control", 7)
-                b.label:SetTextColor(C.textSecond[1], C.textSecond[2], C.textSecond[3], 1)
+                W.color(b.label, "SetTextColor", C.textSecond)
             end
         end
     end
@@ -566,16 +567,16 @@ local function buildWindow()
     end
     ghLabel("Slot", PAD)
     ghLabel("Enh", ENH_X)
-    ghLabel("Предметы по приоритету", cellX(1)):SetTextColor(unpack(C.accent))
+    W.color(ghLabel("Предметы по приоритету", cellX(1)), "SetTextColor", C.accent)
     local ghbot = gh:CreateTexture(nil, "BORDER")
-    ghbot:SetColorTexture(C.border[1], C.border[2], C.border[3], 0.6)
+    W.color(ghbot, "SetColorTexture", C.border, 0.6)
     ghbot:SetPoint("BOTTOMLEFT"); ghbot:SetPoint("BOTTOMRIGHT"); ghbot:SetHeight(1)
 
     -- footer
     local footer = CreateFrame("Frame", nil, f)
     footer:SetPoint("BOTTOMLEFT", 2, 2); footer:SetPoint("BOTTOMRIGHT", -2, 2); footer:SetHeight(32)
     local ftop = footer:CreateTexture(nil, "BORDER")
-    ftop:SetColorTexture(C.border[1], C.border[2], C.border[3], 1)
+    W.color(ftop, "SetColorTexture", C.border)
     ftop:SetPoint("TOPLEFT"); ftop:SetPoint("TOPRIGHT"); ftop:SetHeight(1)
     statusText = W.text(footer, 11, C.textMuted)
     statusText:SetPoint("LEFT", 12, 0)
@@ -615,7 +616,7 @@ local function buildWindow()
     local gripTex = grip:CreateTexture(nil, "ARTWORK")
     gripTex:SetSize(12, 12); gripTex:SetPoint("CENTER")
     gripTex:SetTexture("Interface\\AddOns\\BISt\\icons\\grip.tga")
-    gripTex:SetVertexColor(C.textMuted[1], C.textMuted[2], C.textMuted[3], 1)
+    W.color(gripTex, "SetVertexColor", C.textMuted)
     grip:SetScript("OnEnter", function() gripTex:SetVertexColor(0.70, 0.70, 0.74, 1) end)
     grip:SetScript("OnLeave", function() gripTex:SetVertexColor(C.textMuted[1], C.textMuted[2], C.textMuted[3], 1) end)
     grip:SetScript("OnMouseDown", function() anchorTopLeft(); f:StartSizing("BOTTOM") end)
@@ -632,7 +633,7 @@ local function buildWindow()
     emptyText:Hide()
     content:SetWidth(WIDTH - 6)
 
-    f:SetScript("OnSizeChanged", function() if scroll then scroll.updateThumb() end end)
+    f:HookScript("OnSizeChanged", function() if scroll then scroll.updateThumb() end end)
 end
 
 function BIStAddon:reloadData()

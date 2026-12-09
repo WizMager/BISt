@@ -2,6 +2,7 @@
 BIStAddon = BIStAddon or {}
 
 local defaults = {
+    theme = "original",
     class_index = 1,
     spec_index = 1,
     phase_index = 1,
@@ -36,4 +37,5 @@ function BIStAddon:initDb()
 
     applyDefaults(char, defaults)
     self.db = { char = char }
+    self:setTheme(char.theme)
 end

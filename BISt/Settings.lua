@@ -11,7 +11,7 @@ local function build(mf)
     overlay:SetFrameStrata("DIALOG")
     W.bg(overlay, { 0, 0, 0, 0.55 })
 
-    local card = CreateFrame("Frame", nil, overlay)
+    local card = CreateFrame("Frame", nil, overlay, "BackdropTemplate")
     W.skin(card, "frame", 13)
     W.reveal(overlay)
     card:SetSize(320, 320)
@@ -20,12 +20,12 @@ local function build(mf)
     local titleBar = CreateFrame("Frame", nil, card)
     local enamel = titleBar:CreateTexture(nil, "BACKGROUND")
     enamel:SetAllPoints()
-    enamel:SetTexture(W.art .. "enamel.tga")
+    W.header(enamel)
     titleBar:SetPoint("TOPLEFT", 2, -2); titleBar:SetPoint("TOPRIGHT", -2, -2); titleBar:SetHeight(34)
     local tbot = titleBar:CreateTexture(nil, "BORDER")
-    tbot:SetColorTexture(C.border[1], C.border[2], C.border[3], 1)
+    W.color(tbot, "SetColorTexture", C.border)
     tbot:SetPoint("BOTTOMLEFT"); tbot:SetPoint("BOTTOMRIGHT"); tbot:SetHeight(1)
-    local title = W.text(titleBar, 15, C.accent); title:SetPoint("LEFT", 12, 0); title:SetText("Settings")
+    local title = W.text(titleBar, 15, C.accent); title:SetPoint("LEFT", 12, 0); title:SetText("Настройки")
     local close = W.button(titleBar, "x", 24, 24); close:SetPoint("RIGHT", -6, 0)
     close:SetScript("OnClick", function() BIStAddon:closeSettings() end)
 
@@ -47,6 +47,18 @@ local function build(mf)
         end
     end
 
+    local themeLabel = W.text(card, 13, C.textPrimary)
+    themeLabel:SetPoint("TOPLEFT", 14, y - 6)
+    themeLabel:SetText("Тема окна")
+    local theme = W.dropdown(card, 192, 28)
+    theme:SetPoint("TOPRIGHT", -14, y)
+    theme.label:ClearAllPoints()
+    theme.label:SetPoint("LEFT", 9, 0)
+    theme.label:SetPoint("RIGHT", theme.chev, "LEFT", -5, 0)
+    theme:SetOptions(W.themeOptions)
+    theme:SetOnChange(function(id) BIStAddon:setTheme(id) end)
+    y = y - 40
+
     sectionLabel("Highlight in tooltips")
     local hlRadios = {}
     local hlRadio = makeRadioGroup(hlRadios, function(m) BIStAddon:setHighlightMode(m) end)
@@ -65,7 +77,7 @@ local function build(mf)
 
     y = y - 6
     local div = card:CreateTexture(nil, "ARTWORK")
-    div:SetColorTexture(C.border[1], C.border[2], C.border[3], 1)
+    W.color(div, "SetColorTexture", C.border)
     div:SetPoint("TOPLEFT", 14, y); div:SetPoint("TOPRIGHT", -14, y); div:SetHeight(1)
     y = y - 12
 
@@ -90,6 +102,7 @@ local function build(mf)
     card:SetHeight(-y + 16)
 
     overlay.refresh = function()
+        theme:SetValue(db.theme)
         for m, r in pairs(hlRadios) do r:SetSelected(m == db.highlight_mode) end
         for m, r in pairs(flRadios) do r:SetSelected(m == db.filter_mode) end
         cbMinimap:SetChecked(db.minimap_icon)
@@ -116,5 +129,8 @@ end
 
 function BIStAddon:closeSettings()
     local mf = BIStAddon:getMainFrame()
-    if mf and mf.settingsPanel then mf.settingsPanel:Hide() end
+    if mf and mf.settingsPanel then
+        BIStAddon.Widgets.closeDropdown()
+        mf.settingsPanel:Hide()
+    end
 end

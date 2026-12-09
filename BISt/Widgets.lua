@@ -1,29 +1,18 @@
 -- Lightweight custom UI widgets (replaces AceGUI). Pure WoW API, no libraries.
 BIStAddon = BIStAddon or {}
-local W = {}
-BIStAddon.Widgets = W
+local W = BIStAddon.Widgets
 
 W.fontPath = "Interface\\AddOns\\BISt\\fonts\\PT_Serif-Web-Regular.ttf"
 
 W.art = "Interface\\AddOns\\BISt\\icons\\"
 W.addonIcon = W.art .. "gnome.tga"
-local C = {
-    window      = { 0.046, 0.095, 0.157, 1 },
-    panelHover  = { 0.165, 0.325, 0.448, 1 },
-    border      = { 0.49, 0.405, 0.277, 1 },
-    rowAlt      = { 0.13, 0.24, 0.32, 0.47 },
-    textPrimary = { 0.96, 0.93, 0.86 },
-    textSecond  = { 0.76, 0.84, 0.90 },
-    textMuted   = { 0.61, 0.73, 0.81 },
-    accent      = { 1.00, 0.83, 0.52 },
-}
-BIStAddon.Colors = C
+local C = BIStAddon.Colors
 
 local function text(parent, size, color, justify)
     local fs = parent:CreateFontString(nil, "OVERLAY")
     fs:SetFont(W.fontPath, size or 13, "")
     color = color or C.textPrimary
-    fs:SetTextColor(color[1], color[2], color[3], color[4] or 1)
+    W.color(fs, "SetTextColor", color)
     if justify then fs:SetJustifyH(justify) end
     return fs
 end
@@ -35,17 +24,21 @@ local uv = { 0, 0.25, 0.75, 1 }
 local horizontal = { "LEFT", "LEFT", "RIGHT", "RIGHT" }
 local vertical = { "TOP", "TOP", "BOTTOM", "BOTTOM" }
 local offsets = { 0, 1, -1, 0 }
-function W.skin(frame, style, radius)
-    local file = W.art .. style .. ".tga"
-    if frame.skinParts then
-        for _, piece in ipairs(frame.skinParts) do piece:SetTexture(file) end
-        return
-    end
+local skins, headers, tiles, itemMasks = {}, {}, {}, {}
+local white = "Interface\\Buttons\\WHITE8X8"
+local tooltipBorder = "Interface\\Tooltips\\UI-Tooltip-Border"
+local dialogBorder = "Interface\\DialogFrame\\UI-DialogBox-Border"
+local backdrops = {
+    flat = {bgFile=white, edgeFile=white, edgeSize=1},
+    rounded = {bgFile=white, edgeFile=tooltipBorder, edgeSize=9, insets={left=2,right=2,top=2,bottom=2}},
+    bronze = {bgFile=white, edgeFile=dialogBorder, edgeSize=18, insets={left=4,right=4,top=4,bottom=4}},
+}
+
+local function makeOriginalSkin(frame, radius)
     frame.skinParts = {}
     for row = 1, 3 do
         for col = 1, 3 do
             local piece = frame:CreateTexture(nil, "BACKGROUND")
-            piece:SetTexture(file)
             piece:SetTexCoord(uv[col], uv[col+1], uv[row], uv[row+1])
             piece:SetPoint("TOPLEFT", frame, vertical[row] .. horizontal[col],
                 offsets[col] * radius, -offsets[row] * radius)
@@ -56,9 +49,64 @@ function W.skin(frame, style, radius)
     end
 end
 
+local function paintSkin(frame)
+    local style = skins[frame]
+    local brightness = frame.bistBrightness or 1
+    if W.theme == "original" then
+        frame:SetBackdrop(nil)
+        local file = W.art .. style .. ".tga"
+        for _, piece in ipairs(frame.skinParts) do
+            piece:SetTexture(file)
+            piece:SetVertexColor(brightness, brightness, brightness)
+            piece:Show()
+        end
+        return
+    end
+    for _, piece in ipairs(frame.skinParts) do piece:Hide() end
+    local backdrop = backdrops.rounded
+    if W.theme == "elvui" then backdrop = backdrops.flat
+    elseif W.theme == "forever" and style == "frame" then backdrop = backdrops.bronze end
+    frame:SetBackdrop(backdrop)
+    local color = C.control
+    if style == "frame" then color = C.window elseif style == "active" then color = C.accent end
+    frame:SetBackdropColor(color[1]*brightness, color[2]*brightness, color[3]*brightness, 1)
+    frame:SetBackdropBorderColor(C.border[1], C.border[2], C.border[3], 1)
+end
+
+function W.skin(frame, style, radius)
+    if not frame.skinParts then makeOriginalSkin(frame, radius) end
+    skins[frame] = style
+    paintSkin(frame)
+end
+
+function W.header(texture)
+    headers[texture] = true
+    if W.theme == "original" then texture:SetTexture(W.art .. "enamel.tga")
+    else texture:SetColorTexture(unpack(C.header)) end
+end
+
+local function paintTile(texture)
+    texture:SetTexture(W.theme == "elvui" and white or W.art .. "round.tga")
+end
+
+local function applyItemMask(texture, info)
+    local rounded = W.theme ~= "elvui"
+    if info.attached == rounded then return end
+    if rounded then texture:AddMaskTexture(info.mask) else texture:RemoveMaskTexture(info.mask) end
+    info.attached = rounded
+end
+
+function W.refreshSurfaces()
+    for frame in pairs(skins) do paintSkin(frame) end
+    for texture in pairs(headers) do W.header(texture) end
+    for texture in pairs(tiles) do paintTile(texture) end
+    for texture, info in pairs(itemMasks) do applyItemMask(texture, info) end
+end
+
 local function controlHover(frame)
     local function tint(self, value)
-        for _, piece in ipairs(self.skinParts) do piece:SetVertexColor(value, value, value) end
+        self.bistBrightness = value
+        paintSkin(self)
     end
     tint(frame, 0.86)
     frame:HookScript("OnEnter", function(self) if not self.disabled then tint(self, 1) end end)
@@ -77,18 +125,24 @@ function W.reveal(frame)
     if frame:IsShown() then group:Play() end
 end
 
-function W.roundIcon(frame, texture)
+function W.roundIcon(frame, texture, isItem)
     local mask = frame:CreateMaskTexture()
     mask:SetTexture(W.art .. "round.tga", "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
     mask:SetAllPoints(texture)
-    texture:AddMaskTexture(mask)
+    if isItem then
+        local info = {mask=mask, attached=false}
+        itemMasks[texture] = info
+        applyItemMask(texture, info)
+    else
+        texture:AddMaskTexture(mask)
+    end
 end
 
 -- Solid background on a frame.
 function W.bg(frame, color)
     local t = frame:CreateTexture(nil, "BACKGROUND")
     t:SetAllPoints(frame)
-    t:SetColorTexture(color[1], color[2], color[3], color[4] or 1)
+    W.color(t, "SetColorTexture", color)
     frame.bgTex = t
     return t
 end
@@ -97,19 +151,21 @@ end
 function W.tile(frame)
     local rim = frame:CreateTexture(nil, "BACKGROUND")
     rim:SetAllPoints(frame)
-    rim:SetTexture(W.art .. "round.tga")
-    rim:SetVertexColor(unpack(C.border))
+    tiles[rim] = true
+    paintTile(rim)
+    W.color(rim, "SetVertexColor", C.border)
     local well = frame:CreateTexture(nil, "BORDER")
     well:SetPoint("TOPLEFT", 1, -1)
     well:SetPoint("BOTTOMRIGHT", -1, 1)
-    well:SetTexture(W.art .. "round.tga")
-    well:SetVertexColor(unpack(C.window))
+    tiles[well] = true
+    paintTile(well)
+    W.color(well, "SetVertexColor", C.window)
     return rim
 end
 
 -- A text/icon button with hover.
 function W.button(parent, label, width, height)
-    local b = CreateFrame("Button", nil, parent)
+    local b = CreateFrame("Button", nil, parent, "BackdropTemplate")
     b:SetSize(width or 90, height or 28)
     W.skin(b, "control", 7)
     controlHover(b)
@@ -126,7 +182,7 @@ function W.iconButton(parent, size)
     local hover = b:CreateTexture(nil, "BACKGROUND")
     hover:SetAllPoints(b)
     hover:SetTexture(W.art .. "round.tga")
-    hover:SetVertexColor(unpack(C.panelHover))
+    W.color(hover, "SetVertexColor", C.panelHover)
     hover:Hide()
     b.hover = hover
     b:SetScript("OnEnter", function(self) self.hover:Show() end)
@@ -149,9 +205,10 @@ local function ensureList()
     closer:SetScript("OnClick", function() W.closeDropdown() end)
     W._closer = closer
 
-    local list = CreateFrame("Frame", nil, UIParent)
+    local list = CreateFrame("Frame", nil, UIParent, "BackdropTemplate")
     list:SetFrameStrata("FULLSCREEN_DIALOG")
     list:SetFrameLevel(closer:GetFrameLevel() + 10)
+    list:SetClampedToScreen(true)
     W.skin(list, "frame", 9)
     list:Hide()
     W.reveal(list)
@@ -175,7 +232,7 @@ local function listButton(list, i)
     b.hl = b:CreateTexture(nil, "BACKGROUND")
     b.hl:SetPoint("TOPLEFT", 1, 0)
     b.hl:SetPoint("BOTTOMRIGHT", -1, 0)
-    b.hl:SetColorTexture(C.panelHover[1], C.panelHover[2], C.panelHover[3], 1)
+    W.color(b.hl, "SetColorTexture", C.panelHover)
     b.hl:Hide()
     b.icon = b:CreateTexture(nil, "ARTWORK")
     b.icon:SetSize(16, 16)
@@ -204,7 +261,7 @@ local function openDropdownList(dd)
         if opt.icon then b.icon:SetTexture(opt.icon); b.icon:Show() else b.icon:Hide() end
         b.label:SetText(opt.text or "")
         local col = opt.color or C.textPrimary
-        b.label:SetTextColor(col[1], col[2], col[3], 1)
+        W.color(b.label, "SetTextColor", col)
         b.selected = (opt.value == dd.value)
         if b.selected then b.hl:Show() else b.hl:Hide() end
         b:SetScript("OnClick", function()
@@ -225,7 +282,7 @@ local function openDropdownList(dd)
 end
 
 function W.dropdown(parent, width, height)
-    local dd = CreateFrame("Button", nil, parent)
+    local dd = CreateFrame("Button", nil, parent, "BackdropTemplate")
     dd:SetSize(width or 150, height or 30)
     W.skin(dd, "control", 8)
     controlHover(dd)
@@ -238,7 +295,7 @@ function W.dropdown(parent, width, height)
     dd.chev = dd:CreateTexture(nil, "ARTWORK")
     dd.chev:SetSize(11, 11)
     dd.chev:SetTexture("Interface\\AddOns\\BISt\\icons\\chevron.tga")
-    dd.chev:SetVertexColor(unpack(C.accent))
+    W.color(dd.chev, "SetVertexColor", C.accent)
     dd.chev:SetPoint("RIGHT", -8, 0)
     dd.label:SetPoint("RIGHT", dd.chev, "LEFT", -6, 0)
     dd.options = {}
@@ -252,7 +309,7 @@ function W.dropdown(parent, width, height)
                 if opt.icon then self.icon:SetTexture(opt.icon); self.icon:Show() else self.icon:Hide() end
                 self.label:SetText(opt.text or "")
                 local col = opt.color or C.textPrimary
-                self.label:SetTextColor(col[1], col[2], col[3], 1)
+                W.color(self.label, "SetTextColor", col)
                 return
             end
         end
@@ -279,7 +336,7 @@ end
 function W.checkbox(parent, label)
     local cb = CreateFrame("Button", nil, parent)
     cb:SetHeight(20)
-    local box = CreateFrame("Frame", nil, cb)
+    local box = CreateFrame("Frame", nil, cb, "BackdropTemplate")
     box:SetSize(16, 16)
     box:SetPoint("LEFT")
     W.skin(box, "control", 4)
@@ -287,7 +344,7 @@ function W.checkbox(parent, label)
     cb.check:SetSize(9, 9)
     cb.check:SetPoint("CENTER")
     cb.check:SetTexture(W.art .. "round.tga")
-    cb.check:SetVertexColor(unpack(C.accent))
+    W.color(cb.check, "SetVertexColor", C.accent)
     cb.check:Hide()
     cb.box = box
     cb.label = text(cb, 13, C.textPrimary)
@@ -307,7 +364,7 @@ end
 function W.radio(parent, label)
     local rb = CreateFrame("Button", nil, parent)
     rb:SetHeight(22)
-    local dot = CreateFrame("Frame", nil, rb)
+    local dot = CreateFrame("Frame", nil, rb, "BackdropTemplate")
     dot:SetSize(15, 15)
     dot:SetPoint("LEFT")
     W.skin(dot, "control", 7)
@@ -315,7 +372,7 @@ function W.radio(parent, label)
     rb.fill:SetPoint("CENTER")
     rb.fill:SetSize(7, 7)
     rb.fill:SetTexture(W.art .. "round.tga")
-    rb.fill:SetVertexColor(unpack(C.accent))
+    W.color(rb.fill, "SetVertexColor", C.accent)
     rb.fill:Hide()
     rb.label = text(rb, 13, C.textPrimary)
     rb.label:SetPoint("LEFT", dot, "RIGHT", 9, 0)

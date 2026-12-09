@@ -85,7 +85,7 @@ local dialog
 function addon:openJSONImport(parent)
     local W, C = self.Widgets, self.Colors
     if not dialog then
-        dialog = CreateFrame("Frame", nil, parent)
+        dialog = CreateFrame("Frame", nil, parent, "BackdropTemplate")
         dialog:SetSize(404,244)
         dialog:SetPoint("CENTER")
         dialog:SetFrameStrata("DIALOG")
@@ -115,7 +115,7 @@ function addon:openJSONImport(parent)
         area:SetSize(371,65)
         local bg = area:CreateTexture(nil, "BACKGROUND")
         bg:SetAllPoints()
-        bg:SetColorTexture(0.03,0.07,0.12,1)
+        W.color(bg, "SetColorTexture", C.input)
         local input = CreateFrame("EditBox", nil, area)
         input:SetMultiLine(true)
         input:SetAutoFocus(false)
