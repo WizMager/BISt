@@ -234,9 +234,7 @@ local function drawSpecData()
     local stamp = BIStAddon.liveDates[key]
     local check = BIStChecks and BIStChecks[key]
     local header = BISt_source_to_name[source]
-    if BIStAddon.awaitingHelperImport then
-        header = header .. " - ждём списки"
-    elseif check == "network" then
+    if check == "network" then
         header = header .. " - сайт недоступен"
     elseif check == "format" then
         header = header .. " - ошибка списка"
@@ -247,8 +245,7 @@ local function drawSpecData()
         and BISt_bislists[class_name][spec_name]
         and BISt_bislists[class_name][spec_name][phase_name]
     if not slots then
-        emptyText:SetText(BIStAddon.awaitingHelperImport and "Ожидаем список для этой специализации…"
-            or "Нажми «Импорт JSON» или «Обновить».")
+        emptyText:SetText("Нажми «Импорт JSON» или «Обновить».")
         emptyText:Show()
         content:SetHeight(1)
         scroll.updateThumb()
@@ -532,17 +529,8 @@ local function buildWindow()
     end)
     statusText:SetPoint("RIGHT", importButton, "LEFT", -5, 0)
     statusText:SetJustifyH("LEFT")
-    local function updateAvailability()
-        local available = BIStAddon:canCheckHelper()
-        updateButton:SetEnabled(available)
-        updateButton:SetAlpha(available and 1 or 0.5)
-    end
-    if updateButton.SetMotionScriptsWhileDisabled then updateButton:SetMotionScriptsWhileDisabled(true) end
-    f:HookScript("OnShow", updateAvailability)
-    updateAvailability()
     updateButton:SetScript("OnClick", function()
         BIStAddon:forceUpdate()
-        updateAvailability()
     end)
     updateButton:HookScript("OnEnter", BIStAddon.showHelperTooltip)
     updateButton:HookScript("OnLeave", function() GameTooltip:Hide() end)

@@ -125,15 +125,18 @@ end
 
 local function importPublished(records, acceptEqual)
     local saved = BIStDB.downloadedLists
+    local changed = 0
     for key, payload in pairs(records or {}) do
         if type(payload) == "string" and saved[key] ~= payload then
             local stamp = payload:match("^([^|]+)|")
             if stamp and (not addon.liveDates[key] or stamp > addon.liveDates[key] or (acceptEqual and stamp == addon.liveDates[key]))
                 and applySnapshot(key, payload) then
                 saved[key] = payload
+                changed = changed + 1
             end
         end
     end
+    return changed
 end
 
 local function prepareJSON(record, incoming)
@@ -203,7 +206,7 @@ end
 
 -- Each run publishes both sources together and has a unique receipt, even
 -- when two updates finish in the same minute.
-local function importHelperData()
+local function importHelperData(requested)
     local token, count, total
     for key, result in pairs(BIStReceipts or {}) do
         if key:match("^manual|%d+$") then
@@ -211,74 +214,60 @@ local function importHelperData()
             if count then token = key break end
         end
     end
-    local fresh = token and token ~= BIStDB.lastHelperRun
-    importPublished(BIStAuto, fresh)
-    if fresh then
-        BIStDB.lastHelperRun = token
-        local text = "Обновлено списков: " .. count .. " из " .. total .. "."
-        if count ~= total then text = text .. " Для остальных сохранены прежние данные." end
+    local changed = importPublished(BIStAuto)
+    if requested or (token and token ~= BIStDB.lastHelperRun) then
+        local text
+        if changed > 0 then
+            text = "Обновлено списков: " .. changed .. "."
+        elseif not next(BIStAuto or {}) and not token then
+            text = "Скачанных списков пока нет. Запусти BISt Update.cmd или воспользуйся импортом JSON."
+        else
+            text = "Более свежих списков в файле нет."
+        end
+        if count and count ~= total then
+            text = text .. " Помощник получил " .. count .. " из " .. total .. " списков."
+        end
         print("|cffc79c6eBISt|r — " .. text)
     end
-    return token
+    if token then BIStDB.lastHelperRun = token end
 end
 
 function addon:loadFreshLists()
     if type(BIStDB.downloadedLists) ~= "table" then BIStDB.downloadedLists = {} end
     for key, payload in pairs(BIStDB.downloadedLists) do applySnapshot(key, payload) end
     importPublished(BIStGuildLists)
-    importHelperData()
+    importHelperData(BIStDB.checkListsOnReload)
+    BIStDB.checkListsOnReload = nil
 end
 
-local probes = {"BISt_HelperProbe", "BISt_HelperConfirm"}
-
-local function nextProbe()
-    for _, name in ipairs(probes) do
-        if not C_AddOns.IsAddOnLoaded(name) and (not C_AddOns.DoesAddOnExist or C_AddOns.DoesAddOnExist(name)) then
-            return name
+StaticPopupDialogs["BIST_REREAD_LISTS"] = {
+    text = "Чтобы снова прочитать списки с диска, WoW нужно перезагрузить интерфейс. Проверить даты после перезагрузки?",
+    button1 = "Перезагрузить",
+    button2 = "Отмена",
+    timeout = 0,
+    whileDead = true,
+    hideOnEscape = true,
+    OnAccept = function()
+        if InCombatLockdown() then
+            print("|cffc79c6eBISt|r — Нажми «Обновить» после боя.")
+            return
         end
-    end
-end
-
-function addon:canCheckHelper()
-    return not self.awaitingHelperImport and not C_AddOns.IsAddOnLoaded("BISt_Data") and nextProbe() ~= nil
-end
-
-local function activeRun(name)
-    BIStHelperPulse, BIStHelperRun = nil, nil
-    local ok = C_AddOns.LoadAddOn(name)
-    local stamp, token = BIStHelperPulse, BIStHelperRun
-    BIStHelperPulse, BIStHelperRun = nil, nil
-    if ok and type(token) == "string" and token:match("^manual|%d+$") and type(stamp) == "number"
-        and math.abs(time() - stamp) <= 3 then return token end
-end
+        BIStDB.checkListsOnReload = true
+        if C_UI and C_UI.Reload then C_UI.Reload() else ReloadUI() end
+    end,
+}
 
 function addon:forceUpdate()
-    if InCombatLockdown() or not self:canCheckHelper() then return end
-    local token = activeRun(nextProbe())
-    if not token then return end
-    self.awaitingHelperImport = true
-    self:reloadData()
-    -- WoW reads the optional data module once per session. A slower batch
-    -- remains on disk and will be read by the core addon at the next reload.
-    C_Timer.After(30, function()
-        local function finish()
-            self.awaitingHelperImport = false
-            local ok = C_AddOns.LoadAddOn("BISt_Data")
-            if not ok or importHelperData() ~= token then
-                print("|cffc79c6eBISt|r — Когда окно помощника закроется, введи /reload, чтобы загрузить списки.")
-            end
-            self:reloadData()
-            self:refreshVisibleTooltip()
-        end
-        if InCombatLockdown() then
-            local frame = CreateFrame("Frame")
-            frame:RegisterEvent("PLAYER_REGEN_ENABLED")
-            frame:SetScript("OnEvent", function()
-                frame:UnregisterAllEvents()
-                finish()
-            end)
-        else
-            finish()
-        end
-    end)
+    if InCombatLockdown() then
+        print("|cffc79c6eBISt|r — Нажми «Обновить» после боя.")
+        return
+    end
+    -- WoW executes a load-on-demand module only once per UI session.
+    if not C_AddOns.IsAddOnLoaded("BISt_Data") and C_AddOns.LoadAddOn("BISt_Data") then
+        importHelperData(true)
+        self:reloadData()
+        self:refreshVisibleTooltip()
+    elseif not StaticPopup_Show("BIST_REREAD_LISTS") then
+        print("|cffc79c6eBISt|r — Введи /reload, чтобы проверить списки с диска.")
+    end
 end

@@ -171,7 +171,7 @@ def main():
             raise SystemExit("BISt уже запущен. Если это старая версия, выйди из Windows и войди снова.")
         print("BISt скачивает списки с Wowhead и wowtbc.gg…", flush=True)
         count, total = update_once(ADDON)
-        print(f"Обновлено списков: {count} из {total}. Для загрузки в WoW введи /reload.")
+        print(f"Получено списков: {count} из {total}. В WoW нажми «Обновить».")
         if count != total:
             print("Для недоступных списков сохранены предыдущие данные.")
 

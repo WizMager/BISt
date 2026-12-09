@@ -51,9 +51,9 @@ end
 
 function addon.showHelperTooltip(button)
     GameTooltip:SetOwner(button, "ANCHOR_TOP")
-    GameTooltip:AddLine("Помощник BISt")
+    GameTooltip:AddLine("Обновить списки")
     GameTooltip:AddLine("Для разового обновления запусти BISt Update.cmd из папки Interface/AddOns/BISt. Помощник скачает списки всех специализаций с обоих сайтов и закроется.", 1, 1, 1, true)
-    GameTooltip:AddLine("Пока идёт загрузка, нажми «Обновить», чтобы получить результат в игре. Если окно помощника уже закрылось или кнопка недоступна, введи /reload.", 1, 1, 1, true)
+    GameTooltip:AddLine("После закрытия помощника нажми «Обновить». BISt прочитает сохранённые списки и применит те, у которых дата новее. Для повторного чтения файла WoW предложит перезагрузить интерфейс.", 1, 1, 1, true)
     GameTooltip:AddLine("Для помощника нужны BISt-Helper.zip из Releases проекта WizMager/BISt и Python 3.9 или новее. Также можно воспользоваться кнопкой «Импорт JSON».", 1, 0.83, 0.52, true)
     GameTooltip:Show()
 end
