@@ -3,31 +3,54 @@ local fields = {format=true, class=true, spec=true, phase=true, checked=true, wh
 
 -- BISt-1 is a flat JSON object. Its identifiers and compact equipment rows
 -- use printable ASCII and never need a JSON escape.
-function addon:importJSON(text)
-    if type(text) ~= "string" or #text > 65536 then return false, "Файл слишком большой." end
-    text = text:gsub("^\239\187\191", ""):match("^%s*(.-)%s*$")
-    if text:sub(1,1) ~= "{" or text:sub(-1) ~= "}" then
-        return false, "Вставь содержимое JSON-файла целиком."
-    end
-    local record, pos = {}, 2
+local maxBytes = 2 * 1024 * 1024
+
+local function readRecord(text, pos)
+    local _, last = text:find("^%s*{%s*", pos)
+    if not last then return nil end
+    pos = last + 1
+    local record = {}
     while true do
-        local first, last, key, value = text:find('%s*"([a-z]+)"%s*:%s*"([%w :;,%-]*)"%s*', pos)
-        if first ~= pos or not fields[key] or record[key] then return false, "Неверные поля JSON." end
+        local first, finish, key, value = text:find('^%s*"([a-z]+)"%s*:%s*"([%w :;,%-]*)"%s*', pos)
+        if not first or not fields[key] or record[key] then return nil end
         record[key] = value
-        pos = last + 1
-        if pos == #text and text:sub(pos) == "}" then break end
-        if text:sub(pos,pos) ~= "," then return false, "Неверный формат JSON." end
+        pos = finish + 1
+        local delimiter = text:sub(pos,pos)
         pos = pos + 1
+        if delimiter == "}" then break end
+        if delimiter ~= "," then return nil end
     end
-    for key in pairs(fields) do
-        if not record[key] then return false, "Отсутствует поле " .. key end
+    for key in pairs(fields) do if not record[key] then return nil end end
+    if record.format ~= "BISt-1" then return nil end
+    return record, pos
+end
+
+function addon:importJSON(text)
+    if type(text) ~= "string" or #text > maxBytes then return false, "Файл слишком большой." end
+    text = text:gsub("^\239\187\191", "")
+    local _, start = text:find("^%s*")
+    local pos = start + 1
+    local full = text:sub(pos,pos) == "["
+    if full then pos = pos + 1 end
+    local records = {}
+    while true do
+        local record, nextPos = readRecord(text, pos)
+        if not record then return false, "Вставь JSON-файл BISt целиком." end
+        records[#records+1] = record
+        local _, last = text:find("^%s*", nextPos)
+        pos = last + 1
+        if not full then break end
+        local delimiter = text:sub(pos,pos)
+        pos = pos + 1
+        if delimiter == "]" then break end
+        if delimiter ~= "," then return false, "Некорректный общий файл." end
     end
-    if record.format ~= "BISt-1" then return false, "Эта версия файла не поддерживается." end
-    return self:applyJSON(record)
+    if not text:find("^%s*$", pos) then return false, "Лишние данные после списка." end
+    return self:applyJSONRecords(records, full)
 end
 
 local dialog
-function addon:openJSONImport(parent, cls, spec)
+function addon:openJSONImport(parent)
     local W, C = self.Widgets, self.Colors
     if not dialog then
         dialog = CreateFrame("Frame", nil, parent)
@@ -41,7 +64,7 @@ function addon:openJSONImport(parent, cls, spec)
         title:SetText("Импорт JSON")
         local hint = W.text(dialog, 12, C.textSecond)
         hint:SetPoint("TOPLEFT", 16,-41)
-        hint:SetText("Файл для выбранного спека · Ctrl+C копирует ссылку")
+        hint:SetText("Все спеки · Wowhead и wowtbc.gg · Ctrl+C для ссылки")
         local url = CreateFrame("EditBox", nil, dialog, "InputBoxTemplate")
         url:SetPoint("TOPLEFT", 20,-60)
         url:SetSize(365,24)
@@ -63,7 +86,7 @@ function addon:openJSONImport(parent, cls, spec)
         input:SetAutoFocus(false)
         input:SetFontObject(GameFontHighlightSmall)
         input:SetSize(367,65)
-        input:SetMaxLetters(65537)
+        input:SetMaxLetters(maxBytes + 1)
         input:SetTextInsets(3,3,3,3)
         area:SetScrollChild(input)
         area:EnableMouse(true)
@@ -97,8 +120,7 @@ function addon:openJSONImport(parent, cls, spec)
         dialog:SetScript("OnHide", function() input:ClearFocus() url:ClearFocus() end)
         parent:HookScript("OnHide", escape)
     end
-    local slug = (cls .. "-" .. spec):lower():gsub(" ","-")
-    dialog.url:SetText("https://github.com/WizMager/BISt/releases/latest/download/" .. slug .. ".json")
+    dialog.url:SetText("https://github.com/WizMager/BISt/releases/latest/download/bist-all.json")
     dialog.url:SetCursorPosition(0)
     dialog.status:SetText("")
     dialog.input:SetText("")

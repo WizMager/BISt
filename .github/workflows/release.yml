@@ -28,4 +28,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="bist-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
-          gh release create "$tag" BISt.zip BISt-Helper.zip lists/*.json --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "BISt · $(date -u +%F)" --notes "Распакуйте BISt.zip в _forever_/Interface/AddOns с заменой файлов."
+          gh release create "$tag" BISt.zip BISt-Helper.zip lists/*.json --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "BISt · $(date -u +%F)" --notes "Общий JSON для всех классов с Wowhead и wowtbc.gg: https://github.com/$GITHUB_REPOSITORY/releases/latest/download/bist-all.json"

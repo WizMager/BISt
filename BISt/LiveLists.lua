@@ -136,7 +136,7 @@ local function importPublished(records, acceptEqual)
     end
 end
 
-function addon:applyJSON(record)
+local function prepareJSON(record, incoming)
     local clsIndex, specIndex
     for i, cls in ipairs(BISt_classes) do
         if cls.name == record.class then
@@ -157,24 +157,48 @@ function addon:applyJSON(record)
         or stamp > date("!%Y-%m-%d %H:%M UTC", GetServerTime()+300) then
         return false, "Некорректная дата списка."
     end
-    local incoming = {}
-    local changed = false
     for _, src in ipairs({"wh","wowtbc"}) do
         local key = table.concat({src,record.class,record.spec,record.phase},"|")
         local payload = stamp .. "|" .. record[src]
         if not decode(payload) then return false, "Некорректный список предметов: " .. src end
-        if not self.liveDates[key] or stamp >= self.liveDates[key] then
-            if BIStDB.downloadedLists[key] ~= payload then changed = true end
+        if not addon.liveDates[key] or stamp >= addon.liveDates[key] then
             incoming[key] = payload
         end
     end
-    -- Publish only after both source lists have been validated.
+    return true, clsIndex, specIndex
+end
+
+function addon:applyJSONRecords(records, full)
+    if full then
+        local expected = 0
+        for _, cls in ipairs(BISt_classes) do expected = expected + #cls.specs end
+        if #records ~= expected then return false, "В общем файле должны быть все специализации." end
+    end
+    local incoming, seen = {}, {}
+    local clsIndex, specIndex
+    for _, record in ipairs(records) do
+        local key = record.class .. "|" .. record.spec
+        if seen[key] then return false, "Специализация повторяется: " .. record.spec end
+        seen[key] = true
+        local ok, cls, spec = prepareJSON(record, incoming)
+        if not ok then return false, cls end
+        clsIndex, specIndex = cls, spec
+    end
+    local changed = 0
+    for key, payload in pairs(incoming) do
+        if BIStDB.downloadedLists[key] ~= payload then changed = changed + 1 end
+    end
+    -- All records must pass validation before any saved lists or ranks change.
     importPublished(incoming, true)
     for key in pairs(incoming) do if BIStChecks then BIStChecks[key] = nil end end
-    self.db.char.class_index, self.db.char.spec_index, self.db.char.phase_index = clsIndex, specIndex, 1
+    if not full then
+        self.db.char.class_index, self.db.char.spec_index, self.db.char.phase_index = clsIndex, specIndex, 1
+    end
     self:reloadData()
     self:refreshVisibleTooltip()
-    return true, (changed and "Импортировано: " or "Уже есть эта или более свежая версия: ") .. record.class .. " / " .. record.spec
+    if changed == 0 then return true, "Уже установлены эти или более свежие списки." end
+    if full then return true, "Специализаций проверено: " .. #records .. ". Списков обновлено: " .. changed .. "." end
+    return true, "Импортировано: " .. records[1].class .. " / " .. records[1].spec
 end
 
 local function acceptReceipt()

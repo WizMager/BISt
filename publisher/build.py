@@ -65,6 +65,10 @@ def build():
         lists.mkdir(exist_ok=True)
         for name, record in files.items():
             (lists / name).write_text(json.dumps(record, indent=2) + "\n", encoding="ascii")
+        combined = json.dumps(list(files.values()), indent=2) + "\n"
+        if len(combined) > 2 * 1024 * 1024:
+            raise ValueError("Combined document exceeds the in-game import limit")
+        (lists / "bist-all.json").write_text(combined, encoding="ascii")
         (ADDON / "GuildData.lua").write_bytes(snapshot)
         archive.replace(ROOT / "BISt.zip")
     with ZipFile(ROOT / "BISt-Helper.zip", "w", ZIP_DEFLATED) as out:
