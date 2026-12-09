@@ -429,6 +429,12 @@ end
 local function buildWindow()
     local f = CreateFrame("Frame", "BIStMainFrame", UIParent, "BackdropTemplate")
     main_frame = f
+    f:RegisterEvent("PLAYER_REGEN_DISABLED")
+    f:SetScript("OnEvent", function(self, event)
+        if event == "PLAYER_REGEN_DISABLED" and self:IsShown() then
+            BIStAddon:closeMainFrame()
+        end
+    end)
     f:SetSize(WIDTH, (BIStAddon.db.char.bis_list_window and BIStAddon.db.char.bis_list_window.height) or 560)
     f:SetFrameStrata("HIGH")
     f:SetToplevel(true)
@@ -669,6 +675,8 @@ function BIStAddon:closeMainFrame()
     W.closeDropdown()
     if BIStAddon.closeSettings then BIStAddon:closeSettings() end
     if main_frame then
+        main_frame:StopMovingOrSizing()
+        BIStAddon.hideHelperTooltip()
         saveWindow()
         main_frame:Hide()
     end

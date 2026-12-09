@@ -46,16 +46,13 @@ function BIStAddon:addMapIcon()
             icon = BIStAddon.Widgets.addonIcon,
             iconCoords = { 0, 1, 0, 1 },
             OnClick = function(_, button)
-                if button == "RightButton" then
-                    if BIStAddon.openSettings then BIStAddon:openSettings() end
-                else
+                if button ~= "RightButton" then
                     BIStAddon:createMainFrame()
                 end
             end,
             OnTooltipShow = function(tt)
                 tt:AddLine(BIStAddon.AddonNameAndVersion)
                 tt:AddLine("|cffffff00Left click|r to open the BiS lists window")
-                tt:AddLine("|cffffff00Right click|r to open settings")
             end,
         })
         if LDBIcon then
