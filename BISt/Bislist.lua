@@ -233,14 +233,16 @@ local function drawSpecData()
     local key = table.concat({source, class_name, spec_name, phase_name}, "|")
     local stamp = BIStAddon.liveDates[key]
     local check = BIStChecks and BIStChecks[key]
-    local status = stamp and ("Проверено " .. stamp) or "Ещё нет данных"
-    if check == "network" then status = status .. "  ·  Сайт недоступен" end
-    if check == "format" then status = status .. "  ·  Не удалось прочитать список" end
-    statusText:SetText(BISt_source_to_name[source] .. "  ·  " .. status)
+    local header = BISt_source_to_name[source]
     if BIStManual and (BIStManual:match("^[^|]+|(.+)|%d+%-%d+$") == table.concat({class_name,spec_name,phase_name},"|")) then
-        local pending = BIStAddon.awaitingLoginUpdate and "Проверяем список…" or "Ответ помощника ещё не получен"
-        statusText:SetText(BISt_source_to_name[source] .. "  ·  " .. pending)
+        header = header .. (BIStAddon.awaitingLoginUpdate and " - проверяем" or " - ждём помощника")
+    elseif check == "network" then
+        header = header .. " - сайт недоступен"
+    elseif check == "format" then
+        header = header .. " - ошибка списка"
     end
+    local checked = stamp and ("Проверено " .. stamp:gsub("^(%d%d%d%d)%-(%d%d)%-(%d%d)", "%3.%2.%1")) or "Ещё нет данных"
+    statusText:SetText(header .. "\n" .. checked)
     local slots = BISt_bislists[class_name]
         and BISt_bislists[class_name][spec_name]
         and BISt_bislists[class_name][spec_name][phase_name]
@@ -540,7 +542,8 @@ local function buildWindow()
         GameTooltip:SetOwner(button, "ANCHOR_TOP")
         GameTooltip:AddLine("Обновить выбранный список сейчас")
         GameTooltip:AddLine("Загрузит Wowhead и wowtbc.gg для выбранного спека.", 1, 1, 1)
-        GameTooltip:AddLine("Требует запущенного помощника Python и перезагрузит интерфейс.", 1, 1, 1)
+        GameTooltip:AddLine("Для обновления запусти помощник BISt с Python 3.9+.", 1, 1, 1)
+        GameTooltip:AddLine("Кнопка перезагрузит интерфейс. Для импорта JSON Python не нужен.", 1, 1, 1)
         GameTooltip:Show()
     end)
     updateButton:HookScript("OnLeave", function() GameTooltip:Hide() end)
