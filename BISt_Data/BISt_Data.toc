@@ -1,0 +1,6 @@
+## Interface: 16001
+## Title: BISt - Data
+## Notes: Downloaded equipment lists for BISt
+## Dependencies: BISt
+## LoadOnDemand: 1
+FreshData.lua

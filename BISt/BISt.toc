@@ -1,0 +1,45 @@
+## Interface: 16001
+## Title: BISt
+## IconTexture: Interface\AddOns\BISt\icons\gnome.tga
+## Notes: Forever BiS lists and item tooltips with per-spec updates.
+## Author: Hellixoid
+## Author: Dweem
+## Version: 1.3.0
+## SavedVariables: BIStDB
+## SavedVariablesPerCharacter: BIStManual
+## OptionalDeps:
+## Category: Equipment
+## Category-deDE: Ausrüstung
+## Category-esES: Equipo
+## Category-esMX: Equipo
+## Category-frFR: Équipement
+## Category-itIT: Equipaggiamento
+## Category-koKR: 장비
+## Category-ptBR: Equipamento
+## Category-ruRU: Экипировка
+## Category-zhCN: 装备
+## Category-zhTW: 裝備
+
+# Libs (no Ace3, no LibExtraTip; tooltips use the native tooltip API).
+lib\LibStub\LibStub.lua
+lib\CallbackHandler-1.0\CallbackHandler-1.0.lua
+lib\LibDataBroker-1.1\LibDataBroker-1.1.lua
+lib\LibDBIcon-1.0\LibDBIcon-1.0.lua
+
+# Data.
+BISt_classes.lua
+BISt_horde_to_ali.lua
+
+# Addon.
+Widgets.lua
+Db.lua
+Core.lua
+Config.lua
+Spec.lua
+GuildData.lua
+AutoData.lua
+LiveLists.lua
+JsonImport.lua
+Bislist.lua
+Settings.lua
+BISt.lua
