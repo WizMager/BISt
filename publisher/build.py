@@ -73,7 +73,7 @@ def build():
         archive.replace(ROOT / "BISt.zip")
     with ZipFile(ROOT / "BISt-Helper.zip", "w", ZIP_DEFLATED) as out:
         for path in (ROOT / "helper").rglob("*"):
-            if path.is_file() and path.suffix in {".cmd", ".py"}:
+            if path.is_file() and path.suffix in {".cmd", ".py", ".toc", ".lua"}:
                 out.write(path, path.relative_to(ROOT / "helper").as_posix())
         out.write(ROOT / "publisher/sources.py", "BISt/Companion/sources.py")
     print(f"Built BISt.zip with {len(records)} verified lists.")

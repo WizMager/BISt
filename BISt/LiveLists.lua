@@ -204,7 +204,7 @@ end
 local function acceptReceipt()
     local result = BIStManual and BIStReceipts and BIStReceipts[BIStManual]
     if not result then return end
-    BIStManual = nil
+    BIStManual, BIStConfirmedRequest = nil, nil
     local text = result == "ok" and "Обновление завершено."
         or result == "partial" and "Обновлён один источник. Второй пока недоступен."
         or result == "network" and "Сайт недоступен. Сохранённый список остался в окне."
@@ -212,13 +212,51 @@ local function acceptReceipt()
     print("|cffc79c6eBISt|r — " .. text)
 end
 
+-- WoW can load each optional status module once per UI session. Never reuse
+-- a previous read as evidence that the worker is still running.
+local function readPulse(module)
+    BIStHelperPulse = nil
+    if C_AddOns.DoesAddOnExist and not C_AddOns.DoesAddOnExist(module) then return end
+    if C_AddOns.IsAddOnLoaded(module) then return end
+    local ok = C_AddOns.LoadAddOn(module)
+    local pulse = BIStHelperPulse
+    BIStHelperPulse = nil
+    if ok and type(pulse) == "number" then return pulse end
+end
+
+local unavailable = "Помощник недоступен. Скопируй JSON по ссылке выше."
+local function clearRequest()
+    BIStManual, BIStConfirmedRequest = nil, nil
+    addon.awaitingLoginUpdate = false
+end
+
 function addon:forceUpdate(key)
-    if InCombatLockdown() then
-        print("|cffc79c6eBISt|r — Обновление доступно после боя.")
+    clearRequest()
+    self:reloadData()
+    local frame = self:getMainFrame()
+    local clicked = time()
+    local first
+    if not InCombatLockdown() then first = readPulse("BISt_HelperProbe") end
+    if not first or first > clicked or clicked - first > 3 then
+        self:openJSONImport(frame, unavailable)
         return
     end
-    BIStManual = key .. "|" .. GetServerTime() .. "-" .. math.random(100000, 999999)
-    if C_UI and C_UI.Reload then C_UI.Reload() else ReloadUI() end
+
+    -- The file can survive a hard process stop. Offer import immediately.
+    -- Only a later pulse from the worker may initiate the helper reload.
+    local dialog, attempt = self:openJSONImport(frame, "Можно сразу вставить JSON. Проверяем помощник.")
+    C_Timer.After(2.2, function()
+        if dialog.probeAttempt ~= attempt or not dialog:IsVisible() then return end
+        local second
+        if not InCombatLockdown() then second = readPulse("BISt_HelperConfirm") end
+        if not second or second <= first or second <= clicked or math.abs(time() - second) > 3 then
+            dialog.status:SetText(unavailable)
+            return
+        end
+        local token = key .. "|" .. GetServerTime() .. "-" .. math.random(100000, 999999)
+        BIStManual, BIStConfirmedRequest = token, token
+        if C_UI and C_UI.Reload then C_UI.Reload() else ReloadUI() end
+    end)
 end
 
 function addon:loadFreshLists()
@@ -228,7 +266,11 @@ function addon:loadFreshLists()
     importPublished(BIStAuto, BIStManual and BIStReceipts and BIStReceipts[BIStManual])
     local manual = BIStManual
     acceptReceipt()
-    if not manual then return end
+    if not manual then BIStConfirmedRequest = nil return end
+    if BIStManual and BIStConfirmedRequest ~= BIStManual then
+        clearRequest()
+        return
+    end
     if not self:getMainFrame() then self:createMainFrame() end
     if not BIStManual then return end
     local events = CreateFrame("Frame")
@@ -251,6 +293,13 @@ function addon:importLoginUpdate()
     if ok then
         importPublished(BIStAuto, BIStManual and BIStReceipts and BIStReceipts[BIStManual])
         acceptReceipt()
+    end
+    if BIStManual then
+        clearRequest()
+        local frame = self:getMainFrame()
+        if frame and frame:IsShown() then
+            self:openJSONImport(frame, "Ответ помощника не пришёл. Можно импортировать JSON.")
+        end
     end
     self:reloadData()
     self:refreshVisibleTooltip()

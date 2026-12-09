@@ -50,7 +50,7 @@ function addon:importJSON(text)
 end
 
 local dialog
-function addon:openJSONImport(parent)
+function addon:openJSONImport(parent, reason)
     local W, C = self.Widgets, self.Colors
     if not dialog then
         dialog = CreateFrame("Frame", nil, parent)
@@ -69,7 +69,10 @@ function addon:openJSONImport(parent)
         url:SetPoint("TOPLEFT", 20,-60)
         url:SetSize(365,24)
         url:SetAutoFocus(false)
-        url:SetScript("OnMouseUp", function(box) box:HighlightText() end)
+        url:SetScript("OnMouseUp", function(box)
+            dialog.probeAttempt = nil
+            box:HighlightText()
+        end)
         dialog.url = url
 
         local label = W.text(dialog, 12, C.textPrimary)
@@ -90,12 +93,16 @@ function addon:openJSONImport(parent)
         input:SetTextInsets(3,3,3,3)
         area:SetScrollChild(input)
         area:EnableMouse(true)
-        area:SetScript("OnMouseDown", function() input:SetFocus() end)
+        area:SetScript("OnMouseDown", function() dialog.probeAttempt = nil input:SetFocus() end)
+        input:HookScript("OnMouseDown", function() dialog.probeAttempt = nil end)
         input:SetScript("OnCursorChanged", function(_,x,y,w,h)
             local scroll = area:GetVerticalScroll()
             local top = -y
             if top < scroll then area:SetVerticalScroll(math.max(0,top))
             elseif top+h > scroll+area:GetHeight() then area:SetVerticalScroll(top+h-area:GetHeight()) end
+        end)
+        input:SetScript("OnTextChanged", function(_, userInput)
+            if userInput then dialog.probeAttempt = nil end
         end)
         dialog.input = input
         dialog.status = W.text(dialog, 12, C.textSecond, "LEFT")
@@ -103,6 +110,7 @@ function addon:openJSONImport(parent)
         local apply = W.button(dialog,"Применить",98,24)
         apply:SetPoint("BOTTOMRIGHT",-108,10)
         apply:SetScript("OnClick", function()
+            dialog.probeAttempt = nil
             local ok, message = addon:importJSON(input:GetText())
             if ok then
                 dialog:Hide()
@@ -117,13 +125,15 @@ function addon:openJSONImport(parent)
         local function escape() dialog:Hide() end
         input:SetScript("OnEscapePressed", escape)
         url:SetScript("OnEscapePressed", escape)
-        dialog:SetScript("OnHide", function() input:ClearFocus() url:ClearFocus() end)
+        dialog:SetScript("OnHide", function() dialog.probeAttempt = nil input:ClearFocus() url:ClearFocus() end)
         parent:HookScript("OnHide", escape)
     end
     dialog.url:SetText("https://raw.githubusercontent.com/WizMager/BISt/data/bist-all.json")
     dialog.url:SetCursorPosition(0)
-    dialog.status:SetText("")
+    dialog.status:SetText(reason or "")
     dialog.input:SetText("")
     dialog:Show()
     dialog.input:SetFocus()
+    dialog.probeAttempt = {}
+    return dialog, dialog.probeAttempt
 end

@@ -109,6 +109,32 @@ def process_request(path, store, pool, fetch=fetch_result):
     return True
 
 
+class HelperPresence:
+    """Two on-demand reads distinguish a live worker from files left by a crash."""
+    def __init__(self, addons):
+        self.paths = [addons / name / "Pulse.lua" for name in ("BISt_HelperProbe", "BISt_HelperConfirm")]
+        self.last = None
+
+    def write(self, stamp):
+        if self.last == stamp:
+            return
+        digits = f"{stamp:010d}".encode("ascii")
+        # Update the fixed-width digits only; even an interrupted write is valid Lua.
+        # Write the probe first so a stopped process cannot leave a later confirmation.
+        for path in self.paths:
+            with path.open("r+b", buffering=0) as stream:
+                stream.seek(len(b"BIStHelperPulse="))
+                stream.write(digits)
+        self.last = stamp
+
+    def __enter__(self):
+        self.write(int(time.time()))
+        return self
+
+    def __exit__(self, *exc):
+        self.write(0)
+
+
 def watch():
     import msvcrt
     if not (GAME / "Wow.exe").is_file():
@@ -131,9 +157,10 @@ def watch():
         seen = {}
         dirty = False
         LOGGER.info("Ready for manual update requests")
-        with ThreadPoolExecutor(max_workers=2) as pool:
+        with HelperPresence(ADDON.parent) as presence, ThreadPoolExecutor(max_workers=2) as pool:
             while True:
                 try:
+                    presence.write(int(time.time()))
                     current = saved_files(accounts)
                     for path, stamp in current.items():
                         if seen.get(path) != stamp and process_request(path, store, pool):
