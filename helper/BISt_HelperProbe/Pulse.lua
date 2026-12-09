@@ -1,2 +1,2 @@
-BIStHelperPulse=0
-BIStHelperRun=""
+-- The manual helper writes a completed snapshot here.
+BIStWindowData = false

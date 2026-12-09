@@ -109,12 +109,17 @@ local function replaceRanks(items, cls, spec, slots)
     end
 end
 
-local function applySnapshot(key, payload)
-    if type(key) ~= "string" or type(payload) ~= "string" then return false end
+local function snapshotTarget(key)
+    if type(key) ~= "string" then return end
     local src, cls, spec, phase = key:match("^(%a+)|([%a ]+)|([%a ]+)|(P1)$")
     local dataset = addon.datasets[src]
     local phases = dataset and dataset.lists[cls] and dataset.lists[cls][spec]
-    if not phases then return false end
+    return phases, dataset, cls, spec, phase
+end
+
+local function applySnapshot(key, payload)
+    local phases, dataset, cls, spec, phase = snapshotTarget(key)
+    if not phases or type(payload) ~= "string" then return false end
     local stamp, slots = decode(payload)
     if not slots then return false end
     phases[phase] = slots
@@ -240,34 +245,56 @@ function addon:loadFreshLists()
     BIStDB.checkListsOnReload = nil
 end
 
-StaticPopupDialogs["BIST_REREAD_LISTS"] = {
-    text = "Чтобы снова прочитать списки с диска, WoW нужно перезагрузить интерфейс. Проверить даты после перезагрузки?",
-    button1 = "Перезагрузить",
-    button2 = "Отмена",
-    timeout = 0,
-    whileDead = true,
-    hideOnEscape = true,
-    OnAccept = function()
-        if InCombatLockdown() then
-            print("|cffc79c6eBISt|r — Нажми «Обновить» после боя.")
-            return
-        end
-        BIStDB.checkListsOnReload = true
-        if C_UI and C_UI.Reload then C_UI.Reload() else ReloadUI() end
-    end,
-}
+-- Only opening the window reads disk. The first file works with older helpers
+-- too. The other two modules allow fresh reads on subsequent openings.
+local readers = {"BISt_Data", "BISt_HelperProbe", "BISt_HelperConfirm"}
+local pendingDates = {}
 
-function addon:forceUpdate()
+function addon:checkWindowLists()
+    self.windowCheckHint = nil
+    self.windowCheckLabel = nil
     if InCombatLockdown() then
-        print("|cffc79c6eBISt|r — Нажми «Обновить» после боя.")
+        self.windowCheckLabel = "После боя"
+        self.windowCheckHint = "Чтобы проверить файлы, открой окно BISt после боя."
         return
     end
-    -- WoW executes a load-on-demand module only once per UI session.
-    if not C_AddOns.IsAddOnLoaded("BISt_Data") and C_AddOns.LoadAddOn("BISt_Data") then
-        importHelperData(true)
-        self:reloadData()
-        self:refreshVisibleTooltip()
-    elseif not StaticPopup_Show("BIST_REREAD_LISTS") then
-        print("|cffc79c6eBISt|r — Введи /reload, чтобы проверить списки с диска.")
+    local checked
+    for _, name in ipairs(readers) do
+        if not C_AddOns.IsAddOnLoaded(name) and (not C_AddOns.DoesAddOnExist or C_AddOns.DoesAddOnExist(name)) then
+            BIStWindowData = nil
+            if C_AddOns.LoadAddOn(name) then
+                if BIStWindowData then
+                    BIStAuto, BIStChecks, BIStReceipts = BIStWindowData.lists, BIStWindowData.checks, BIStWindowData.receipts
+                end
+                checked = name == "BISt_Data" or BIStWindowData ~= nil
+                BIStWindowData = nil
+                break
+            end
+        end
     end
+    if not checked then
+        self.windowCheckLabel = "Нужен /reload"
+        self.windowCheckHint = "Чтобы снова прочитать файлы с диска, введи /reload."
+    end
+    pendingDates = {}
+    for key, payload in pairs(BIStAuto or {}) do
+        local stamp = type(payload) == "string" and payload:match("^([^|]+)|")
+        if stamp and (not self.liveDates[key] or stamp > self.liveDates[key]) and snapshotTarget(key) and decode(payload) then
+            pendingDates[key] = stamp
+        end
+    end
+end
+
+function addon:hasWindowUpdate()
+    for key, stamp in pairs(pendingDates) do
+        if not self.liveDates[key] or stamp > self.liveDates[key] then return true end
+    end
+    return false
+end
+
+function addon:forceUpdate()
+    if not self:hasWindowUpdate() then return end
+    importHelperData(true)
+    self:reloadData()
+    self:refreshVisibleTooltip()
 end

@@ -1,5 +1,5 @@
 """Download all Forever gear lists once per manual launch."""
-from concurrent.futures import ThreadPoolExecutor, wait
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 import hashlib
 from http.client import HTTPException
@@ -53,11 +53,13 @@ def replace_file(temp, path):
             time.sleep(0.1)
 
 
-def publish(path, store):
+def publish(path, store, window_copy=False):
     with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False, encoding="ascii") as output:
         temp = Path(output.name)
     try:
         with temp.open("w", encoding="ascii") as output:
+            if window_copy:
+                print("local BIStAuto, BIStChecks, BIStVerified, BIStReceipts", file=output)
             for name, entries in store.items():
                 print(name + " = {}", file=output)
                 for key, value in sorted(entries.items()):
@@ -65,6 +67,8 @@ def publish(path, store):
                     if not ENTRY.fullmatch(line):
                         raise ValueError("Invalid snapshot encoding")
                     print(line, file=output)
+            if window_copy:
+                print("BIStWindowData = { lists=BIStAuto, checks=BIStChecks, receipts=BIStReceipts }", file=output)
         replace_file(temp, path)
     finally:
         temp.unlink(missing_ok=True)
@@ -89,54 +93,26 @@ def update_once(addon, fetch=fetch_result):
     store = read_store(early)
     targets = [(src, cls, spec) for cls, specs in SPECS.items() for spec in specs for src in SOURCES]
     token = f"manual|{time.time_ns()}"
-    with HelperPresence(addon.parent, token) as presence, ThreadPoolExecutor(max_workers=4) as pool:
+    count = 0
+    with ThreadPoolExecutor(max_workers=4) as pool:
         jobs = {pool.submit(fetch, *target): target for target in targets}
-        pending = set(jobs)
-        count = 0
-        while pending:
-            done, pending = wait(pending, timeout=1)
-            presence.write(int(time.time()))
-            for job in done:
-                key = "|".join((*jobs[job], "P1"))
-                status, payload = job.result()
-                store["BIStChecks"][key] = status
-                if status == "ok":
-                    count += 1
-                    store["BIStAuto"][key] = payload
-                    store["BIStVerified"][key] = str(int(time.time()))
-        store["BIStReceipts"] = {token: f"{count} of {len(targets)}"}
-        publish(late, store)
-        publish(early, store)
+        for job in as_completed(jobs):
+            key = "|".join((*jobs[job], "P1"))
+            status, payload = job.result()
+            store["BIStChecks"][key] = status
+            if status == "ok":
+                count += 1
+                store["BIStAuto"][key] = payload
+                store["BIStVerified"][key] = str(int(time.time()))
+    store["BIStReceipts"] = {token: f"{count} of {len(targets)}"}
+    publish(late, store)
+    publish(early, store)
+    # WoW executes each optional module only once between UI reloads.
+    for module in ("BISt_HelperProbe", "BISt_HelperConfirm"):
+        path = addon.parent / module / "Pulse.lua"
+        if path.parent.is_dir():
+            publish(path, store, window_copy=True)
     return count, len(targets)
-
-
-class HelperPresence:
-    """Expose the current batch only for the lifetime of this process."""
-    def __init__(self, addons, token):
-        self.paths = [addons / name / "Pulse.lua" for name in ("BISt_HelperProbe", "BISt_HelperConfirm")]
-        self.token = token
-        self.last = None
-
-    def write(self, stamp):
-        if self.last == stamp:
-            return
-        text = f'BIStHelperPulse={stamp}\nBIStHelperRun="{self.token if stamp else ""}"\n'
-        for path in self.paths:
-            with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False, encoding="ascii") as output:
-                temp = Path(output.name)
-                output.write(text)
-            try:
-                replace_file(temp, path)
-            finally:
-                temp.unlink(missing_ok=True)
-        self.last = stamp
-
-    def __enter__(self):
-        self.write(int(time.time()))
-        return self
-
-    def __exit__(self, *exc):
-        self.write(0)
 
 
 def remove_legacy_autostart():
@@ -171,7 +147,7 @@ def main():
             raise SystemExit("BISt уже запущен. Если это старая версия, выйди из Windows и войди снова.")
         print("BISt скачивает списки с Wowhead и wowtbc.gg…", flush=True)
         count, total = update_once(ADDON)
-        print(f"Получено списков: {count} из {total}. В WoW нажми «Обновить».")
+        print(f"Получено списков: {count} из {total}. Открой окно BISt заново и нажми «Обновить», если кнопка активна.")
         if count != total:
             print("Для недоступных списков сохранены предыдущие данные.")
 

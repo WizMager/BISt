@@ -529,6 +529,14 @@ local function buildWindow()
     end)
     statusText:SetPoint("RIGHT", importButton, "LEFT", -5, 0)
     statusText:SetJustifyH("LEFT")
+    if updateButton.SetMotionScriptsWhileDisabled then updateButton:SetMotionScriptsWhileDisabled(true) end
+    f.refreshUpdateButton = function()
+        local available = BIStAddon:hasWindowUpdate()
+        updateButton:SetEnabled(available)
+        updateButton.disabled = not available
+        updateButton.label:SetText(available and "Обновить" or BIStAddon.windowCheckLabel or "Нет новых")
+        updateButton:SetAlpha(available and 1 or 0.5)
+    end
     updateButton:SetScript("OnClick", function()
         BIStAddon:forceUpdate()
     end)
@@ -579,23 +587,20 @@ function BIStAddon:reloadData()
         phaseDD:SetOptions(phaseOptions()); phaseDD:SetValue(phase_index)
         refreshHighlightBtn()
         if main_frame.refreshSource then main_frame.refreshSource() end
+        main_frame.refreshUpdateButton()
         drawSpecData()
     end
 end
 
 function BIStAddon:createMainFrame()
-    if not main_frame then
-        buildWindow()
-        BIStAddon:reloadData()
-        main_frame:Show()
+    if main_frame and main_frame:IsShown() then
+        self:closeMainFrame()
         return
     end
-    if main_frame:IsShown() then
-        BIStAddon:closeMainFrame()
-    else
-        BIStAddon:reloadData()
-        main_frame:Show()
-    end
+    self:checkWindowLists()
+    if not main_frame then buildWindow() end
+    self:reloadData()
+    main_frame:Show()
 end
 
 function BIStAddon:closeMainFrame()
