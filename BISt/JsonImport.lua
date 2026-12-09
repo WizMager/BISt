@@ -49,19 +49,32 @@ function addon:importJSON(text)
     return self:applyJSONRecords(records, full)
 end
 
+local helpTooltip
+
 function addon.showHelperTooltip(button)
-    GameTooltip:SetOwner(button, "ANCHOR_TOP")
-    GameTooltip:AddLine("Обновить списки")
-    if addon:hasWindowUpdate() then
-        GameTooltip:AddLine("Есть более свежие списки. Нажми, чтобы применить их.", 1, 0.83, 0.52, true)
-    elseif not addon.windowCheckHint then
-        GameTooltip:AddLine("В проверенных файлах новых списков нет.", 1, 1, 1, true)
+    if not helpTooltip then
+        helpTooltip = CreateFrame("GameTooltip", "BIStHelpTooltip", UIParent, "GameTooltipTemplate")
     end
-    if addon.windowCheckHint then GameTooltip:AddLine(addon.windowCheckHint, 1, 0.83, 0.52, true) end
-    GameTooltip:AddLine("Для разового обновления запусти BISt Update.cmd из папки Interface/AddOns/BISt. Помощник скачает списки всех специализаций с обоих сайтов и закроется.", 1, 1, 1, true)
-    GameTooltip:AddLine("Когда помощник закроется, открой окно BISt заново. Кнопка станет активной, если найдутся списки с более новой датой.", 1, 1, 1, true)
-    GameTooltip:AddLine("Для помощника нужны BISt-Helper.zip из Releases проекта WizMager/BISt и Python 3.9 или новее. Также можно воспользоваться кнопкой «Импорт JSON».", 1, 0.83, 0.52, true)
-    GameTooltip:Show()
+    helpTooltip:SetOwner(button, "ANCHOR_TOP")
+    helpTooltip:AddLine("Обновить списки")
+    if addon:hasWindowUpdate() then
+        helpTooltip:AddLine("Есть более свежие списки. Нажми, чтобы применить их.", 1, 0.83, 0.52, true)
+    elseif not addon.windowCheckHint then
+        helpTooltip:AddLine("В проверенных файлах новых списков нет.", 1, 1, 1, true)
+    end
+    if addon.windowCheckHint then helpTooltip:AddLine(addon.windowCheckHint, 1, 0.83, 0.52, true) end
+    helpTooltip:AddLine("Для разового обновления запусти BISt Update.cmd из папки Interface/AddOns/BISt. Помощник скачает списки всех специализаций с обоих сайтов и закроется.", 1, 1, 1, true)
+    helpTooltip:AddLine("Когда помощник закроется, открой окно BISt заново. Кнопка станет активной, если найдутся списки с более новой датой.", 1, 1, 1, true)
+    helpTooltip:AddLine("Для помощника нужны BISt-Helper.zip из Releases проекта WizMager/BISt и Python 3.9 или новее. Также можно воспользоваться кнопкой «Импорт JSON».", 1, 0.83, 0.52, true)
+    for i = 1, helpTooltip:NumLines() do
+        local line = _G["BIStHelpTooltipTextLeft" .. i]
+        if line then line:SetFont(addon.Widgets.fontPath, i == 1 and 14 or 12) end
+    end
+    helpTooltip:Show()
+end
+
+function addon.hideHelperTooltip()
+    if helpTooltip then helpTooltip:Hide() end
 end
 
 local dialog
@@ -84,6 +97,7 @@ function addon:openJSONImport(parent)
         local url = CreateFrame("EditBox", nil, dialog, "InputBoxTemplate")
         url:SetPoint("TOPLEFT", 20,-60)
         url:SetSize(365,24)
+        url:SetFont(W.fontPath, 13)
         url:SetAutoFocus(false)
         url:SetScript("OnMouseUp", function(box)
             box:HighlightText()
@@ -102,7 +116,7 @@ function addon:openJSONImport(parent)
         local input = CreateFrame("EditBox", nil, area)
         input:SetMultiLine(true)
         input:SetAutoFocus(false)
-        input:SetFontObject(GameFontHighlightSmall)
+        input:SetFont(W.fontPath, 12)
         input:SetSize(367,65)
         input:SetMaxLetters(maxBytes + 1)
         input:SetTextInsets(3,3,3,3)

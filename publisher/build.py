@@ -51,7 +51,7 @@ def build():
             for path in sorted(ADDON.rglob("*")):
                 if path.name == "GuildData.lua" or not path.is_file():
                     continue
-                if path.name == "LICENSE" or path.suffix in {".lua", ".toc", ".xml", ".tga"}:
+                if path.name in {"LICENSE", "OFL.txt"} or path.suffix in {".lua", ".toc", ".xml", ".tga", ".ttf"}:
                     out.write(path, path.relative_to(ROOT).as_posix())
             out.writestr("BISt/GuildData.lua", snapshot)
             for name in ("BISt_Data.toc", "FreshData.lua"):

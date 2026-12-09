@@ -36,8 +36,7 @@ local function getLabel()
     labelN = labelN + 1
     local fs = labelPool[labelN]
     if not fs then
-        fs = content:CreateFontString(nil, "OVERLAY")
-        fs:SetFont(STANDARD_TEXT_FONT, 13)
+        fs = W.text(content, 13)
         labelPool[labelN] = fs
     end
     fs:Show()
@@ -265,7 +264,6 @@ local function drawSpecData()
                 z:SetHeight(ROW_H)
             end
             local lbl = getLabel()
-            lbl:SetTextColor(C.textPrimary[1], C.textPrimary[2], C.textPrimary[3], 1)
             lbl:SetText(slot.slot_name or "")
             lbl:ClearAllPoints()
             lbl:SetPoint("LEFT", content, "TOPLEFT", PAD, top - ROW_H / 2)
@@ -541,7 +539,7 @@ local function buildWindow()
         BIStAddon:forceUpdate()
     end)
     updateButton:HookScript("OnEnter", BIStAddon.showHelperTooltip)
-    updateButton:HookScript("OnLeave", function() GameTooltip:Hide() end)
+    updateButton:HookScript("OnLeave", BIStAddon.hideHelperTooltip)
     -- Pin the frame to its current top-left corner so vertical sizing keeps the
     -- top edge fixed (a CENTER-anchored frame would resize from the middle).
     local function anchorTopLeft()
