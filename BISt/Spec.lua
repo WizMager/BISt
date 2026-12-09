@@ -140,7 +140,6 @@ local function detectViaTraits(className, specs)
         if okc and configID then
             local paneName = dominantPane(configID, panes)
             if paneName then
-                if BIStDebugSpec then print("|cff33ff99BisSpec|r group", g, "pane=", paneName) end
                 for _, sp in ipairs(specsForTab(className, paneName)) do
                     specs[sp] = true
                     found = true
@@ -166,7 +165,6 @@ local function detectViaSpecialization(className, specs)
         if ok and idx then
             local oki, _, specName = pcall(GetSpecializationInfo, idx)
             if oki and type(specName) == "string" then
-                if BIStDebugSpec then print("|cff33ff99BisSpec|r group", g, "name=", specName) end
                 for _, sp in ipairs(specsForTab(className, specName)) do
                     specs[sp] = true
                     found = true
@@ -215,72 +213,17 @@ function BIStAddon:refreshPlayerSpecs()
             detectViaTalents(className, specs)
         end
     end
-    if BIStDebugSpec then
-        local list = {}
-        for sp in pairs(specs) do list[#list + 1] = sp end
-        print("|cff33ff99BisSpec|r class=", tostring(className), "specs=", table.concat(list, ", "))
-    end
     BIStAddon.playerSpecs = specs
-end
-
--- One-shot diagnostic: run `/run BIStDumpTraits()` in-game and paste the
--- output. Dumps the WoW Forever C_Traits structure (config/tree ids, points per
--- tree, and the posX layout of spent nodes) so the real spec detection and the
--- pane->spec-name mapping can be built from actual data.
-function BIStDumpTraits()
-    local SI, T = C_SpecializationInfo, C_Traits
-    print("|cff33ff99BisTraits|r C_SpecializationInfo=" .. tostring(SI ~= nil)
-        .. " C_Traits=" .. tostring(T ~= nil))
-    if not (SI and T) then return end
-    local _, active = pcall(SI.GetActiveSpecGroup)
-    print("  activeSpecGroup=" .. tostring(active))
-    for g = 1, 2 do
-        local okc, configID = pcall(SI.GetCombatConfigIDForSpecGroup, g)
-        if not okc then configID = nil end
-        print(string.format("  group %d configID=%s", g, tostring(configID)))
-        if configID then
-            local oki, info = pcall(T.GetConfigInfo, configID)
-            local treeIDs = oki and info and info.treeIDs
-            if not treeIDs then
-                print("    no treeIDs (" .. tostring(oki and "info ok" or "GetConfigInfo failed") .. ")")
-            else
-                for _, treeID in ipairs(treeIDs) do
-                    local okn, nodeIDs = pcall(T.GetTreeNodes, treeID)
-                    nodeIDs = (okn and nodeIDs) or {}
-                    local total, ranked = 0, {}
-                    for _, nid in ipairs(nodeIDs) do
-                        local okni, ni = pcall(T.GetNodeInfo, configID, nid)
-                        if okni and ni then
-                            local r = ni.activeRank or ni.ranksPurchased or 0
-                            if r > 0 then
-                                total = total + r
-                                ranked[#ranked + 1] = { x = ni.posX or 0, r = r }
-                            end
-                        end
-                    end
-                    table.sort(ranked, function(a, b) return a.x < b.x end)
-                    print(string.format("    tree %s: %d nodes, %d points spent",
-                        tostring(treeID), #nodeIDs, total))
-                    local line = ""
-                    for _, n in ipairs(ranked) do
-                        line = line .. n.x .. ":" .. n.r .. "  "
-                        if #line > 90 then print("      " .. line); line = "" end
-                    end
-                    if line ~= "" then print("      " .. line) end
-                end
-            end
-        end
-    end
 end
 
 function BIStAddon:initSpec()
     local f = CreateFrame("Frame")
     f:RegisterEvent("PLAYER_ENTERING_WORLD")
-    if pcall(f.RegisterEvent, f, "PLAYER_TALENT_UPDATE") then end
-    if pcall(f.RegisterEvent, f, "CHARACTER_POINTS_CHANGED") then end
-    if pcall(f.RegisterEvent, f, "ACTIVE_TALENT_GROUP_CHANGED") then end
-    if pcall(f.RegisterEvent, f, "TRAIT_CONFIG_UPDATED") then end
-    if pcall(f.RegisterEvent, f, "ACTIVE_COMBAT_CONFIG_CHANGED") then end
+    pcall(f.RegisterEvent, f, "PLAYER_TALENT_UPDATE")
+    pcall(f.RegisterEvent, f, "CHARACTER_POINTS_CHANGED")
+    pcall(f.RegisterEvent, f, "ACTIVE_TALENT_GROUP_CHANGED")
+    pcall(f.RegisterEvent, f, "TRAIT_CONFIG_UPDATED")
+    pcall(f.RegisterEvent, f, "ACTIVE_COMBAT_CONFIG_CHANGED")
     f:SetScript("OnEvent", function() BIStAddon:refreshPlayerSpecs() end)
     BIStAddon:refreshPlayerSpecs()
 end

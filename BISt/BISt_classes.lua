@@ -11,18 +11,6 @@ BISt_classes = {
 }
 BISt_phases = { "P1" }
 
-BISt_classes_indexes = {
-    ["Druid"] = 1,
-    ["Hunter"] = 2,
-    ["Mage"] = 3,
-    ["Paladin"] = 4,
-    ["Priest"] = 5,
-    ["Rogue"] = 6,
-    ["Shaman"] = 7,
-    ["Warlock"] = 8,
-    ["Warrior"] = 9
-}
-
 BISt_spec_icons = {};
 BISt_spec_icons["Druid"] = {};
 BISt_spec_icons["Druid"]["classIcon"] = 625999;

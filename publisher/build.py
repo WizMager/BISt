@@ -10,7 +10,7 @@ from urllib.error import URLError
 from http.client import HTTPException
 from zipfile import ZIP_DEFLATED, ZipFile
 
-from sources import SPECS, download
+from sources import download, list_targets
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -33,10 +33,8 @@ def fetch(key):
 
 
 def build():
-    keys = [(source, cls, spec) for cls, specs in SPECS.items()
-            for spec in specs for source in ("wh", "wowtbc")]
     with ThreadPoolExecutor(max_workers=4) as pool:
-        records = list(pool.map(fetch, keys))
+        records = list(pool.map(fetch, list_targets()))
     checked = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     data = ["BIStGuildLists = {}"]
     files = {}

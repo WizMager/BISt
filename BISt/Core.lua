@@ -1,5 +1,5 @@
 BIStAddon = BIStAddon or {}
-BIStAddon.AddonNameAndVersion = "BISt 1.7.2"
+BIStAddon.AddonNameAndVersion = "BISt 1.7.3"
 
 BISt_char_equipment = {}
 
@@ -9,29 +9,24 @@ local function createEquipmentWatcher()
     frame:SetScript("OnEvent", frame.Show)
     frame:RegisterEvent("BAG_UPDATE")
 
-    local flag = false
     frame:SetScript("OnUpdate", function(self)
         self:Hide()
-        if flag == false then
-            flag = true
-            local collection = {}
-            for bag = 0, NUM_BAG_SLOTS do
-                for slot = 1, C_Container.GetContainerNumSlots(bag) do
-                    local itemID = C_Container.GetContainerItemID(bag, slot)
-                    if itemID ~= nil then
-                        collection[itemID] = 1
-                    end
-                end
-            end
-            for i = 0, 18 do
-                local itemID = GetInventoryItemID("player", i)
+        local collection = {}
+        for bag = 0, NUM_BAG_SLOTS do
+            for slot = 1, C_Container.GetContainerNumSlots(bag) do
+                local itemID = C_Container.GetContainerItemID(bag, slot)
                 if itemID ~= nil then
-                    collection[itemID] = 2
+                    collection[itemID] = 1
                 end
             end
-            BISt_char_equipment = collection
-            flag = false
         end
+        for i = 0, 18 do
+            local itemID = GetInventoryItemID("player", i)
+            if itemID ~= nil then
+                collection[itemID] = 2
+            end
+        end
+        BISt_char_equipment = collection
     end)
 end
 

@@ -192,12 +192,8 @@ function addon:applyJSONRecords(records, full)
         if not ok then return false, cls end
         clsIndex, specIndex = cls, spec
     end
-    local changed = 0
-    for key, payload in pairs(incoming) do
-        if BIStDB.downloadedLists[key] ~= payload then changed = changed + 1 end
-    end
     -- All records must pass validation before any saved lists or ranks change.
-    importPublished(incoming, true)
+    local changed = importPublished(incoming, true)
     for key in pairs(incoming) do if BIStChecks then BIStChecks[key] = nil end end
     if not full then
         self.db.char.class_index, self.db.char.spec_index, self.db.char.phase_index = clsIndex, specIndex, 1

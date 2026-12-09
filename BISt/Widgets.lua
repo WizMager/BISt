@@ -9,8 +9,6 @@ W.art = "Interface\\AddOns\\BISt\\icons\\"
 W.addonIcon = W.art .. "gnome.tga"
 local C = {
     window      = { 0.046, 0.095, 0.157, 1 },
-    header      = { 0.075, 0.157, 0.235, 1 },
-    panel       = { 0.090, 0.185, 0.272, 1 },
     panelHover  = { 0.165, 0.325, 0.448, 1 },
     border      = { 0.49, 0.405, 0.277, 1 },
     rowAlt      = { 0.13, 0.24, 0.32, 0.47 },
@@ -18,16 +16,8 @@ local C = {
     textSecond  = { 0.76, 0.84, 0.90 },
     textMuted   = { 0.61, 0.73, 0.81 },
     accent      = { 1.00, 0.83, 0.52 },
-    green       = { 0.180, 0.800, 0.439 },
-    boe         = { 0.878, 0.627, 0.188 },
 }
-W.Colors = C
 BIStAddon.Colors = C
-
-function W.font(fs, size, flags)
-    fs:SetFont(FONT, size or 13, flags)
-    return fs
-end
 
 local function text(parent, size, color, justify)
     local fs = parent:CreateFontString(nil, "OVERLAY")

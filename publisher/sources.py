@@ -28,6 +28,11 @@ SLOTS.update({"shoulders": "Shoulder", "wrists": "Wrist", "rings": "Finger",
               "libram": "Relic", "librams": "Relic", "idols": "Relic", "relics": "Relic"})
 
 
+def list_targets():
+    return [(source, cls, spec) for cls, specs in SPECS.items()
+            for spec in specs for source in ("wh", "wowtbc")]
+
+
 def spec_slug(spec):
     return spec.lower().replace(" ", "-")
 

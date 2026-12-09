@@ -13,24 +13,23 @@ import tempfile
 import time
 from urllib.error import URLError
 
-from sources import SPECS, download
+from sources import download, list_targets
 
 
 ADDON = Path(__file__).resolve().parents[1]
 GAME = ADDON.parents[2]
-SOURCES = ("wowtbc", "wh")
-ENTRY = re.compile(r'^(BIStAuto|BIStChecks|BIStVerified|BIStReceipts)\["([a-zA-Z0-9 |.-]+)"\] = "([a-zA-Z0-9 |:;,.-]+)"$')
+TABLES = ("BIStAuto", "BIStChecks", "BIStReceipts")
+ENTRY = re.compile(r'^(BIStAuto|BIStChecks|BIStReceipts)\["([a-zA-Z0-9 |.-]+)"\] = "([a-zA-Z0-9 |:;,.-]+)"$')
 LOGGER = logging.getLogger("BISt")
 
 
 def read_store(path):
-    store = {name: {} for name in ("BIStAuto", "BIStChecks", "BIStVerified", "BIStReceipts")}
+    store = {name: {} for name in TABLES}
     if not path.exists():
         return store
     for line in path.read_text("ascii").splitlines():
-        # Legacy on-demand replies were matched to an explicit request.
-        # Only the main addon's already accepted lists migrate from that format.
-        if line.startswith(("BIStFresh", "BIStReplies")):
+        # Earlier helpers also stored transient replies and per-key Unix timestamps.
+        if line.startswith(("BIStFresh", "BIStReplies", "BIStVerified")):
             continue
         if not line or line.removesuffix(" = {}") in store:
             continue
@@ -53,25 +52,28 @@ def replace_file(temp, path):
             time.sleep(0.1)
 
 
-def publish(path, store, window_copy=False):
-    with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False, encoding="ascii") as output:
-        temp = Path(output.name)
+def encode_store(store):
+    lines = []
+    for name in TABLES:
+        lines.append(name + " = {}")
+        for key, value in sorted(store[name].items()):
+            line = f'{name}["{key}"] = "{value}"'
+            if not ENTRY.fullmatch(line):
+                raise ValueError("Invalid snapshot encoding")
+            lines.append(line)
+    return "\n".join(lines) + "\n"
+
+
+def publish(path, text):
+    temp = None
     try:
-        with temp.open("w", encoding="ascii") as output:
-            if window_copy:
-                print("local BIStAuto, BIStChecks, BIStVerified, BIStReceipts", file=output)
-            for name, entries in store.items():
-                print(name + " = {}", file=output)
-                for key, value in sorted(entries.items()):
-                    line = f'{name}["{key}"] = "{value}"'
-                    if not ENTRY.fullmatch(line):
-                        raise ValueError("Invalid snapshot encoding")
-                    print(line, file=output)
-            if window_copy:
-                print("BIStWindowData = { lists=BIStAuto, checks=BIStChecks, receipts=BIStReceipts }", file=output)
+        with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False, encoding="ascii") as output:
+            temp = Path(output.name)
+            output.write(text)
         replace_file(temp, path)
     finally:
-        temp.unlink(missing_ok=True)
+        if temp is not None:
+            temp.unlink(missing_ok=True)
 
 
 def fetch_result(source, cls, spec, fetch=download):
@@ -91,7 +93,7 @@ def update_once(addon, fetch=fetch_result):
     early = addon / "AutoData.lua"
     late = addon.parent / "BISt_Data" / "FreshData.lua"
     store = read_store(early)
-    targets = [(src, cls, spec) for cls, specs in SPECS.items() for spec in specs for src in SOURCES]
+    targets = list_targets()
     token = f"manual|{time.time_ns()}"
     count = 0
     with ThreadPoolExecutor(max_workers=4) as pool:
@@ -103,15 +105,17 @@ def update_once(addon, fetch=fetch_result):
             if status == "ok":
                 count += 1
                 store["BIStAuto"][key] = payload
-                store["BIStVerified"][key] = str(int(time.time()))
     store["BIStReceipts"] = {token: f"{count} of {len(targets)}"}
-    publish(late, store)
-    publish(early, store)
+    snapshot = encode_store(store)
+    publish(late, snapshot)
+    publish(early, snapshot)
     # WoW executes each optional module only once between UI reloads.
+    window_copy = ("local " + ", ".join(TABLES) + "\n" + snapshot
+                   + "BIStWindowData = { lists=BIStAuto, checks=BIStChecks, receipts=BIStReceipts }\n")
     for module in ("BISt_HelperProbe", "BISt_HelperConfirm"):
         path = addon.parent / module / "Pulse.lua"
         if path.parent.is_dir():
-            publish(path, store, window_copy=True)
+            publish(path, window_copy)
     return count, len(targets)
 
 

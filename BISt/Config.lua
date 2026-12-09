@@ -12,10 +12,6 @@ for key in pairs(sources) do
     BIStAddon.datasets[key] = dataset
 end
 
-BISt_source_to_url = {
-    ["wh"] = "wowhead.com/forever",
-    ["wowtbc"] = "wowtbc.gg/warcraftforever",
-}
 BISt_source_to_name = {
     ["wh"] = "Wowhead",
     ["wowtbc"] = "wowtbc.gg",
@@ -75,7 +71,6 @@ end
 function BIStAddon:setMinimapIcon(show)
     BIStAddon.db.char.minimap_icon = show
     BIStAddon.db.char.minimap.hide = not show
-    local LDB = LibStub and LibStub("LibDataBroker-1.1", true)
     local LDBIcon = LDB and LibStub("LibDBIcon-1.0", true)
     if LDBIcon then
         if show then LDBIcon:Show(icon_name) else LDBIcon:Hide(icon_name) end
