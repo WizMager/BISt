@@ -538,14 +538,7 @@ local function buildWindow()
             BIStAddon:forceUpdate(table.concat({"both", cls, spec, phase}, "|"))
         end
     end)
-    updateButton:HookScript("OnEnter", function(button)
-        GameTooltip:SetOwner(button, "ANCHOR_TOP")
-        GameTooltip:AddLine("Обновить выбранный список сейчас")
-        GameTooltip:AddLine("Загрузит Wowhead и wowtbc.gg для выбранного спека.", 1, 1, 1)
-        GameTooltip:AddLine("Для обновления запусти помощник BISt с Python 3.9+.", 1, 1, 1)
-        GameTooltip:AddLine("Если помощник недоступен, откроется импорт JSON без перезагрузки.", 1, 1, 1)
-        GameTooltip:Show()
-    end)
+    updateButton:HookScript("OnEnter", BIStAddon.showHelperTooltip)
     updateButton:HookScript("OnLeave", function() GameTooltip:Hide() end)
     -- Pin the frame to its current top-left corner so vertical sizing keeps the
     -- top edge fixed (a CENTER-anchored frame would resize from the middle).

@@ -49,6 +49,19 @@ function addon:importJSON(text)
     return self:applyJSONRecords(records, full)
 end
 
+function addon.showHelperTooltip(button)
+    GameTooltip:SetOwner(button, "ANCHOR_TOP")
+    GameTooltip:AddLine("Помощник BISt")
+    GameTooltip:AddLine("Это фоновая программа для Windows. Когда ты нажимаешь «Обновить», она скачивает списки выбранного спека с Wowhead и wowtbc.gg. Игра при этом делает /reload.", 1, 1, 1, true)
+    GameTooltip:AddLine("Как включить", 1, 0.83, 0.52)
+    GameTooltip:AddLine("Нужен Python 3.9 или новее.", 1, 1, 1, true)
+    GameTooltip:AddLine("1. Скачай BISt-Helper.zip в разделе Releases на GitHub (WizMager/BISt).", 1, 1, 1, true)
+    GameTooltip:AddLine("2. Распакуй архив в _forever_/Interface/AddOns.", 1, 1, 1, true)
+    GameTooltip:AddLine("3. Открой папку BISt и дважды нажми BISt Update.cmd. Дальше помощник запускается при входе в Windows.", 1, 1, 1, true)
+    GameTooltip:AddLine("Если помощник выключен, откроется «Импорт JSON». Так можно обновить все спеки без Python.", 1, 0.83, 0.52, true)
+    GameTooltip:Show()
+end
+
 local dialog
 function addon:openJSONImport(parent, reason)
     local W, C = self.Widgets, self.Colors
@@ -62,6 +75,15 @@ function addon:openJSONImport(parent, reason)
         local title = W.text(dialog, 16, C.accent)
         title:SetPoint("TOPLEFT", 16,-14)
         title:SetText("Импорт JSON")
+        local help = W.button(dialog, "Что за помощник?", 140, 22)
+        help:SetPoint("TOPRIGHT", -16, -9)
+        help:HookScript("OnEnter", addon.showHelperTooltip)
+        help:SetScript("OnClick", function(button)
+            dialog.probeAttempt = nil
+            dialog.status:SetText("Для импорта JSON достаточно самого аддона.")
+            addon.showHelperTooltip(button)
+        end)
+        help:HookScript("OnLeave", function() GameTooltip:Hide() end)
         local hint = W.text(dialog, 12, C.textSecond)
         hint:SetPoint("TOPLEFT", 16,-41)
         hint:SetText("Ссылка на все списки Wowhead и wowtbc.gg (Ctrl+C)")
