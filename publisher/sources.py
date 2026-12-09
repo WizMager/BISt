@@ -52,14 +52,11 @@ def source_url(source, cls, spec):
     return f"https://www.wowhead.com/forever/guide/classes/{cls.lower()}/{slug}/{guide}"
 
 
-def tbc_rows(raw, cls, spec):
+def tbc_rows(raw, cls, spec, phase):
     context = json.loads(raw)["result"]["pageContext"]
     if context["spec"] != f"{spec_slug(spec)}-{cls.lower()}":
         raise ValueError("Wrong specialization")
     lists = context["bisList"]
-    # P1 is the phase supplied by the reference addon. Until a distinct P1
-    # list is published, the source's standard pre-raid list fills this phase.
-    phase = next((name for name in ("phase-1", "phase1", "p1") if name in lists), "pre-raid")
     preset = lists[phase]
     gear, enhancements = {}, {}
     for label, rows in preset["gear"].items():
@@ -88,13 +85,16 @@ def guide_markup(page):
     raise ValueError("Wowhead guide body missing")
 
 
-def wowhead_rows(raw, cls, spec):
+def wowhead_body(raw, cls, spec):
     page = raw.decode("utf-8")
     title = re.search(r"<title>(.*?)</title>", page, re.I | re.S)
     required = [cls, "Forever", *spec.split()]
     if not title or any(word.lower() not in title[1].lower() for word in required):
         raise ValueError("Wrong Wowhead guide")
-    body = guide_markup(page)
+    return guide_markup(page)
+
+
+def wowhead_rows(body):
     ranks, overview, enhancements = {}, {}, {}
     section = None
     # Keep headings and tables in document order. The first complete outfit is
@@ -147,8 +147,74 @@ def wowhead_rows(raw, cls, spec):
     return ranks, enhancements
 
 
-def payload(raw, source, cls, spec):
-    gear, enh = (tbc_rows if source == "wowtbc" else wowhead_rows)(raw, cls, spec)
+def planner_rows(build, cls):
+    """Read the level-60 Forever v5 gear-planner share format (prefix-coded integers)."""
+    alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+    values = [alphabet.index(char) for char in build]
+    pos = 0
+
+    def number():
+        nonlocal pos
+        first = values[pos]
+        pos += 1
+        length = 0
+        while length < 6 and first & (32 >> length):
+            length += 1
+        value = first & (63 >> (length + 1))
+        for _ in range(length):
+            value = (value << 6) | values[pos]
+            pos += 1
+        return value + sum(32 ** i for i in range(1, length + 1))
+
+    if [number() for _ in range(2)] != [5, 16]:
+        raise ValueError("Unknown Forever gear planner version")
+    number()  # body type
+    if number() != 60:
+        raise ValueError("Expected a level-60 pre-raid set")
+    for _ in range(3):
+        ranks = number()
+        for _ in range((ranks + 6) // 7):
+            number()
+    for _ in range(2):  # glyph and legacy talent strings use raw alphabet characters
+        size = number()
+        pos += size
+    names = {1:"Head", 2:"Neck", 3:"Shoulder", 5:"Chest", 6:"Waist", 7:"Legs",
+             8:"Feet", 9:"Wrist", 10:"Hands", 11:"Finger 1", 12:"Finger 2",
+             13:"Trinket 1", 14:"Trinket 2", 15:"Back", 16:"Weapon", 17:"Off hand",
+             18:"Relic" if cls in ("Druid", "Paladin", "Shaman") else "Ranged"}
+    gear, enhancements = {}, {}
+    for _ in range(number()):
+        flags, slot, item = number(), number(), number()
+        for mask in (128, 64, 32):
+            if flags & mask:
+                number()
+        for _ in range((flags >> 2) & 7):
+            number()
+        enchants = [("spell", number()) for _ in range(flags & 3)]
+        if slot in names:
+            gear[names[slot]] = [item]
+            if enchants:
+                enhancements[names[slot]] = enchants
+    return gear, enhancements
+
+
+def named_planners(body, name_pattern):
+    # Authors may nest Gear/Enchants tabs inside the named set tab.
+    stack = []
+    matches = []
+    tokens = r'\[tab\s+name=(?:"([^"]+)"|([^\s\]]+))[^\]]*\]|\[/tab\]|\[gear-planner=[^/\]]+/[^/\]]+/([A-Za-z0-9_-]+)[^\]]*\]'
+    for token in re.finditer(tokens, body, re.I):
+        if token[1] or token[2]:
+            stack.append(token[1] or token[2])
+        elif token[3]:
+            if any(re.search(name_pattern, name, re.I) for name in stack):
+                matches.append(token[3])
+        elif stack:
+            stack.pop()
+    return matches
+
+
+def payload(gear, enh):
     required = set(ORDER[:10])
     if not required.issubset(gear) or not any(k.startswith("Weapon") for k in gear):
         raise ValueError("Incomplete equipment table")
@@ -168,10 +234,41 @@ def payload(raw, source, cls, spec):
     return ";".join(rows)
 
 
+def list_variants(raw, source, cls, spec):
+    if source == "wowtbc":
+        return {key: payload(*tbc_rows(raw, cls, spec, phase)) for key, phase in
+                (("P1", "pre-raid"), ("Budget", "pre-raid-realistic"))}
+    body = wowhead_body(raw, cls, spec)
+    gear, enchants = wowhead_rows(body)
+    # Feral's guide explicitly contrasts Recommended (no Tier 0.5 or long rep grinds)
+    # with True BiS. Warlock guides put Realistic before Technical in their overview.
+    feral = (cls, spec) == ("Druid", "Feral DPS")
+    main_name = r"^true bis$" if feral else r"technical bis"
+    preferred = {}
+    for build in named_planners(body, main_name):
+        outfit, _ = planner_rows(build, cls)
+        for slot, items in outfit.items():
+            preferred.setdefault(slot, []).extend(items)
+    for slot, items in preferred.items():
+        gear[slot] = items + gear.get(slot, [])
+    regular = payload(gear, enchants)
+    budget, budget_enchants = {}, {}
+    budget_names = r"budget|low effort|more approachable|realistic"
+    if feral:
+        budget_names += r"|^recommended bis$"
+    for build in named_planners(body, budget_names):
+        outfit, effects = planner_rows(build, cls)
+        for slot, items in outfit.items():
+            budget.setdefault(slot, []).extend(items)
+        for slot, entries in effects.items():
+            budget_enchants.setdefault(slot, []).extend(e for e in entries if e not in budget_enchants.get(slot, []))
+    return {"P1": regular, "Budget": payload(budget, budget_enchants) if budget else "unavailable"}
+
+
 def download(source, cls, spec):
     request = urllib.request.Request(source_url(source, cls, spec), headers={"User-Agent": "BISt/1.0 (WoW Forever gear lists)"})
     with urllib.request.urlopen(request, timeout=20) as response:
         raw = response.read(4000001)
     if len(raw) > 4000000:
         raise ValueError("Oversized response")
-    return payload(raw, source, cls, spec)
+    return list_variants(raw, source, cls, spec)

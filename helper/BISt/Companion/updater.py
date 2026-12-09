@@ -80,7 +80,7 @@ def fetch_result(source, cls, spec, fetch=download):
     try:
         rows = fetch(source, cls, spec)
         stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
-        return "ok", stamp + "|" + rows
+        return "ok", {phase: stamp + "|" + value for phase, value in rows.items()}
     except (OSError, URLError, HTTPException) as exc:
         LOGGER.warning("%s %s %s: %s", source, cls, spec, exc)
         return "network", ""
@@ -99,12 +99,14 @@ def update_once(addon, fetch=fetch_result):
     with ThreadPoolExecutor(max_workers=4) as pool:
         jobs = {pool.submit(fetch, *target): target for target in targets}
         for job in as_completed(jobs):
-            key = "|".join((*jobs[job], "P1"))
-            status, payload = job.result()
-            store["BIStChecks"][key] = status
+            status, variants = job.result()
+            for phase in ("P1", "Budget"):
+                key = "|".join((*jobs[job], phase))
+                store["BIStChecks"][key] = status
+                if status == "ok":
+                    store["BIStAuto"][key] = variants[phase]
             if status == "ok":
                 count += 1
-                store["BIStAuto"][key] = payload
     store["BIStReceipts"] = {token: f"{count} of {len(targets)}"}
     snapshot = encode_store(store)
     publish(late, snapshot)

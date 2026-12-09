@@ -27,7 +27,8 @@ def fetch(key):
             if attempt == 2:
                 raise
             time.sleep(2 ** attempt)
-    if not re.fullmatch(r"[a-zA-Z0-9 :;,]+", rows) or len(rows) + 35 > 32000:
+    if any(not re.fullmatch(r"[a-zA-Z0-9 :;,]+", value) or len(value) + 35 > 32000
+           for value in rows.values()):
         raise ValueError(f"Invalid equipment list for {key}")
     return key, rows
 
@@ -42,8 +43,10 @@ def build():
         name = f"{cls}-{spec}".lower().replace(" ", "-") + ".json"
         record = files.setdefault(name, {"format": "BISt-1", "class": cls, "spec": spec,
                                          "phase": "P1", "checked": checked})
-        record[source] = rows
-        data.append(f'BIStGuildLists["{source}|{cls}|{spec}|P1"] = "{checked}|{rows}"')
+        record[source] = rows["P1"]
+        record[source + "budget"] = rows["Budget"]
+        for phase, value in rows.items():
+            data.append(f'BIStGuildLists["{source}|{cls}|{spec}|{phase}"] = "{checked}|{value}"')
     snapshot = ("\n".join(data) + "\n").encode("ascii")
     with tempfile.TemporaryDirectory(dir=ROOT) as temp:
         archive = Path(temp, "BISt.zip")
@@ -61,12 +64,18 @@ def build():
                 raise ValueError("Unreadable ZIP")
         lists = ROOT / "lists"
         lists.mkdir(exist_ok=True)
+        legacy = []
+        current = []
         for name, record in files.items():
-            (lists / name).write_text(json.dumps(record, indent=2) + "\n", encoding="ascii")
-        combined = json.dumps(list(files.values()), indent=2) + "\n"
-        if len(combined) > 2 * 1024 * 1024:
-            raise ValueError("Combined document exceeds the in-game import limit")
-        (lists / "bist-all.json").write_text(combined, encoding="ascii")
+            basic = {key: value for key, value in record.items() if not key.endswith("budget")}
+            legacy.append(basic)
+            current.append(dict(record, format="BISt-2"))
+            (lists / name).write_text(json.dumps(basic, indent=2) + "\n", encoding="ascii")
+        for name, records_to_write in (("bist-all.json", legacy), ("bist-all-v2.json", current)):
+            combined = json.dumps(records_to_write, indent=2) + "\n"
+            if len(combined) > 2 * 1024 * 1024:
+                raise ValueError("Combined document exceeds the in-game import limit")
+            (lists / name).write_text(combined, encoding="ascii")
         (ADDON / "GuildData.lua").write_bytes(snapshot)
         archive.replace(ROOT / "BISt.zip")
     with ZipFile(ROOT / "BISt-Helper.zip", "w", ZIP_DEFLATED) as out:

@@ -41,10 +41,11 @@ for _, name in ipairs({"Head","Neck","Shoulder","Back","Chest","Wrist","Hands","
     "Finger","Finger 1","Finger 2","Trinket","Trinket 1","Trinket 2","Weapon","Weapon 1H","Weapon 2H",
     "Dagger","Off hand","Ranged","Relic"}) do validSlots[name] = true end
 
-local function decode(payload)
+local function decode(payload, phase)
     if #payload > 32000 then return end
     local stamp, data = payload:match("^([^|]+)|(.+)$")
     if not stamp or not stamp:match("^%d%d%d%d%-%d%d%-%d%d %d%d:%d%d UTC$") then return end
+    if phase == "Budget" and data == "unavailable" then return stamp, {} end
     if data:sub(1,1) == ";" or data:sub(-1) == ";" or data:find(";;", 1, true) then return end
     local slots, names = {}, {}
     for line in data:gmatch("[^;]+") do
@@ -111,7 +112,8 @@ end
 
 local function snapshotTarget(key)
     if type(key) ~= "string" then return end
-    local src, cls, spec, phase = key:match("^(%a+)|([%a ]+)|([%a ]+)|(P1)$")
+    local src, cls, spec, phase = key:match("^(%a+)|([%a ]+)|([%a ]+)|([%w]+)$")
+    if not BISt_phase_labels[phase] then return end
     local dataset = addon.datasets[src]
     local phases = dataset and dataset.lists[cls] and dataset.lists[cls][spec]
     return phases, dataset, cls, spec, phase
@@ -120,10 +122,10 @@ end
 local function applySnapshot(key, payload)
     local phases, dataset, cls, spec, phase = snapshotTarget(key)
     if not phases or type(payload) ~= "string" then return false end
-    local stamp, slots = decode(payload)
+    local stamp, slots = decode(payload, phase)
     if not slots then return false end
-    phases[phase] = slots
-    replaceRanks(dataset.items, cls, spec, slots)
+    phases[phase] = #slots > 0 and slots or nil
+    replaceRanks(dataset.items[phase], cls, spec, slots)
     addon.liveDates[key] = stamp
     return true
 end
@@ -166,11 +168,14 @@ local function prepareJSON(record, incoming)
         return false, "Некорректная дата списка."
     end
     for _, src in ipairs({"wh","wowtbc"}) do
-        local key = table.concat({src,record.class,record.spec,record.phase},"|")
-        local payload = stamp .. "|" .. record[src]
-        if not decode(payload) then return false, "Некорректный список предметов: " .. src end
-        if not addon.liveDates[key] or stamp >= addon.liveDates[key] then
-            incoming[key] = payload
+        for _, phase in ipairs(BISt_phases) do
+            local value = record[phase == "Budget" and src .. "budget" or src]
+            if value then
+                local key = table.concat({src, record.class, record.spec, phase}, "|")
+                local payload = stamp .. "|" .. value
+                if not decode(payload, phase) then return false, "Некорректный список предметов: " .. src end
+                if not addon.liveDates[key] or stamp >= addon.liveDates[key] then incoming[key] = payload end
+            end
         end
     end
     return true, clsIndex, specIndex
@@ -275,7 +280,8 @@ function addon:checkWindowLists()
     pendingDates = {}
     for key, payload in pairs(BIStAuto or {}) do
         local stamp = type(payload) == "string" and payload:match("^([^|]+)|")
-        if stamp and (not self.liveDates[key] or stamp > self.liveDates[key]) and snapshotTarget(key) and decode(payload) then
+        local phases, _, _, _, phase = snapshotTarget(key)
+        if phases and stamp and (not self.liveDates[key] or stamp > self.liveDates[key]) and decode(payload, phase) then
             pendingDates[key] = stamp
         end
     end

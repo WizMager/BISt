@@ -9,7 +9,8 @@ BISt_classes = {
     { name = "Warlock", specs = { "Affliction", "Demonology", "Destruction" } },
     { name = "Warrior", specs = { "Arms", "Fury", "Protection" } },
 }
-BISt_phases = { "P1" }
+BISt_phases = { "P1", "Budget" }
+BISt_phase_labels = { P1 = "Pre Raid", Budget = "Pre Raid Budget" }
 
 BISt_spec_icons = {};
 BISt_spec_icons["Druid"] = {};

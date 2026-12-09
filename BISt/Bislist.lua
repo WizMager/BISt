@@ -22,10 +22,12 @@ local isHorde = UnitFactionGroup("player") == "Horde"
 
 -- pools (all children of `content`, positioned absolutely) ------------------
 local itemPool, labelPool, zebraPool, enhPool = {}, {}, {}, {}
+local sliders = {}
 local itemN, labelN, zebraN, enhN
 
 local function resetPools()
     itemN, labelN, zebraN, enhN = 0, 0, 0, 0
+    for _, slider in pairs(sliders) do slider:Hide() end
     for _, w in ipairs(itemPool) do w:Hide() end
     for _, w in ipairs(labelPool) do w:Hide() end
     for _, w in ipairs(zebraPool) do w:Hide() end
@@ -85,6 +87,11 @@ local function getItemButton()
     itemN = itemN + 1
     local btn = itemPool[itemN]
     if not btn then btn = newItemButton(); itemPool[itemN] = btn end
+    btn:Show()
+    return btn
+end
+
+local function clearItem(btn)
     btn.tex:SetTexture(nil)
     btn.check:Hide()
     btn.boe:Hide()
@@ -92,8 +99,6 @@ local function getItemButton()
     btn:SetScript("OnEnter", nil)
     btn:SetScript("OnLeave", nil)
     btn:SetScript("OnClick", nil)
-    btn:Show()
-    return btn
 end
 
 -- GetItemInfo was removed from the global namespace on the modern engine
@@ -106,11 +111,13 @@ local function itemInfo(item_id)
 end
 
 local function fillItemButton(btn, item_id, withCheck)
+    clearItem(btn)
+    btn.itemID = item_id
     local generation = drawGeneration
     local it = Item:CreateFromItemID(item_id)
     if not it:GetItemID() then return end
     it:ContinueOnItemLoad(function()
-        if generation ~= drawGeneration or not btn:IsShown() then return end
+        if generation ~= drawGeneration or btn.itemID ~= item_id or not btn:IsShown() then return end
         local link = it:GetItemLink()
         btn.tex:SetTexture(it:GetItemIcon())
         local info = itemInfo(item_id)
@@ -220,6 +227,57 @@ local function currentNames()
     return cl.name, sp, ph
 end
 
+local function drawItems(slot, top, row)
+    local buttons = {}
+    local visible = math.min(6, #slot)
+    for i = 1, visible do
+        local btn = getItemButton()
+        btn:ClearAllPoints()
+        btn:SetPoint("TOPLEFT", content, "TOPLEFT", cellX(i), top - (ROW_H - ICON) / 2)
+        buttons[i] = btn
+    end
+    local function render(offset)
+        for i, btn in ipairs(buttons) do
+            local id = slot[offset + i]
+            if isHorde and BISt_horde_to_ali then id = BISt_horde_to_ali[id] or id end
+            fillItemButton(btn, id, BISt_char_equipment[id] ~= nil)
+        end
+    end
+    render(0)
+    if #slot <= visible then return end
+
+    local slider = sliders[row]
+    if not slider then
+        slider = CreateFrame("Slider", nil, content)
+        sliders[row] = slider
+        slider:SetOrientation("HORIZONTAL")
+        slider:SetSize(201, 15)
+        local track = slider:CreateTexture(nil, "BACKGROUND")
+        track:SetPoint("LEFT"); track:SetPoint("RIGHT"); track:SetHeight(3)
+        track:SetColorTexture(unpack(C.border))
+        local thumb = slider:CreateTexture(nil, "ARTWORK")
+        thumb:SetSize(24, 8)
+        thumb:SetColorTexture(C.accent[1], C.accent[2], C.accent[3], 1)
+        slider:SetThumbTexture(thumb)
+        slider:SetValueStep(1)
+        if slider.SetObeyStepOnDrag then slider:SetObeyStepOnDrag(true) end
+        slider.range = W.text(slider, 10, C.textSecond)
+        slider.range:SetPoint("LEFT", slider, "RIGHT", 7, 0)
+    end
+    slider:SetScript("OnValueChanged", nil)
+    slider:ClearAllPoints()
+    slider:SetPoint("TOPLEFT", content, "TOPLEFT", cellX(1), top - ROW_H)
+    slider:SetMinMaxValues(0, #slot - visible)
+    slider:SetValue(0)
+    slider.range:SetText("1-" .. visible .. " / " .. #slot)
+    slider:SetScript("OnValueChanged", function(self, value)
+        local offset = math.floor(value + 0.5)
+        render(offset)
+        self.range:SetText((offset + 1) .. "-" .. (offset + visible) .. " / " .. #slot)
+    end)
+    slider:Show()
+end
+
 local function drawSpecData()
     if not content then return end
     drawGeneration = drawGeneration + 1
@@ -244,7 +302,11 @@ local function drawSpecData()
         and BISt_bislists[class_name][spec_name]
         and BISt_bislists[class_name][spec_name][phase_name]
     if not slots then
-        emptyText:SetText("Нажми «Импорт JSON» или «Обновить».")
+        if phase_name == "Budget" and stamp then
+            emptyText:SetText("У источника нет бюджетного комплекта для этого спека.")
+        else
+            emptyText:SetText("Нажми «Импорт JSON» или «Обновить».")
+        end
         emptyText:Show()
         content:SetHeight(1)
         scroll.updateThumb()
@@ -252,16 +314,17 @@ local function drawSpecData()
     end
     emptyText:Hide()
 
-    local row = 0
+    local row, height = 0, 0
     for _, slot in ipairs(slots) do
         if slot[1] and slot[1] ~= -1 then
-            local top = -row * ROW_H
+            local top = -height
+            local rowHeight = ROW_H + (#slot > 6 and 17 or 0)
             if row % 2 == 1 then
                 local z = getZebra()
                 z:ClearAllPoints()
                 z:SetPoint("TOPLEFT", content, "TOPLEFT", 0, top)
                 z:SetPoint("TOPRIGHT", content, "TOPRIGHT", 0, top)
-                z:SetHeight(ROW_H)
+                z:SetHeight(rowHeight)
             end
             local lbl = getLabel()
             lbl:SetText(slot.slot_name or "")
@@ -280,23 +343,12 @@ local function drawSpecData()
                 end
             end
 
-            for i = 1, 6 do
-                local item_id = slot[i]
-                if item_id and item_id ~= -1 then
-                    if isHorde and BISt_horde_to_ali and BISt_horde_to_ali[item_id] then
-                        item_id = BISt_horde_to_ali[item_id]
-                    end
-                    local owned = BISt_char_equipment[item_id] ~= nil
-                    local btn = getItemButton()
-                    btn:ClearAllPoints()
-                    btn:SetPoint("TOPLEFT", content, "TOPLEFT", cellX(i), top - (ROW_H - ICON) / 2)
-                    fillItemButton(btn, item_id, owned)
-                end
-            end
+            drawItems(slot, top, row)
+            height = height + rowHeight
             row = row + 1
         end
     end
-    content:SetHeight(math.max(row * ROW_H, 1))
+    content:SetHeight(math.max(height, 1))
     if scroll then scroll.updateThumb() end
 end
 
@@ -341,7 +393,7 @@ end
 local function phaseOptions()
     local opts = {}
     for pi, ph in ipairs(BISt_phases or {}) do
-        opts[#opts + 1] = { text = ph, value = pi }
+        opts[#opts + 1] = { text = BISt_phase_labels[ph], value = pi }
     end
     return opts
 end
@@ -483,13 +535,23 @@ local function buildWindow()
     specDD = W.dropdown(toolbar, 150); specDD:SetPoint("LEFT", classDD, "RIGHT", 8, 0)
     phaseDD = W.dropdown(toolbar, 130); phaseDD:SetPoint("LEFT", specDD, "RIGHT", 8, 0)
 
+    phaseDD.label:ClearAllPoints()
+    phaseDD.label:SetPoint("LEFT", 9, 0)
+    phaseDD.label:SetPoint("RIGHT", phaseDD.chev, "LEFT", -5, 0)
+
     classDD:SetOnChange(function(ci)
         class_index = ci; spec_index = 1
         specDD:SetOptions(specOptions(ci)); specDD:SetValue(1); specDD:SetDisabled(false)
         saveSelection(); drawSpecData()
     end)
     specDD:SetOnChange(function(si) spec_index = si; saveSelection(); drawSpecData() end)
-    phaseDD:SetOnChange(function(pi) phase_index = pi; saveSelection(); drawSpecData() end)
+    phaseDD:SetOnChange(function(pi)
+        phase_index = pi
+        saveSelection()
+        BIStAddon:selectDataset()
+        drawSpecData()
+        BIStAddon:refreshVisibleTooltip()
+    end)
 
     -- grid header
     local gh = CreateFrame("Frame", nil, f)
@@ -504,8 +566,7 @@ local function buildWindow()
     end
     ghLabel("Slot", PAD)
     ghLabel("Enh", ENH_X)
-    ghLabel("Top 1", cellX(1)):SetTextColor(unpack(C.accent))
-    for i = 2, 6 do ghLabel(tostring(i), cellX(i)) end
+    ghLabel("Предметы по приоритету", cellX(1)):SetTextColor(unpack(C.accent))
     local ghbot = gh:CreateTexture(nil, "BORDER")
     ghbot:SetColorTexture(C.border[1], C.border[2], C.border[3], 0.6)
     ghbot:SetPoint("BOTTOMLEFT"); ghbot:SetPoint("BOTTOMRIGHT"); ghbot:SetHeight(1)
@@ -567,6 +628,7 @@ local function buildWindow()
     content = scroll.content
     emptyText = W.text(scroll, 14, C.textSecond, "CENTER")
     emptyText:SetPoint("CENTER", scroll, "CENTER")
+    emptyText:SetWidth(WIDTH - 48)
     emptyText:Hide()
     content:SetWidth(WIDTH - 6)
 
@@ -579,6 +641,7 @@ function BIStAddon:reloadData()
     spec_index = BIStAddon.db.char.spec_index or 1
     phase_index = BIStAddon.db.char.phase_index or 1
     clampSelection()
+    self:selectDataset()
     if main_frame then
         classDD:SetOptions(classOptions()); classDD:SetValue(class_index)
         specDD:SetOptions(specOptions(class_index)); specDD:SetValue(spec_index); specDD:SetDisabled(false)

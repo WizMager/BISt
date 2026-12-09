@@ -3,7 +3,7 @@ BIStAddon = BIStAddon or {}
 local sources = { wh = "wh", wowtbc = "wowtbc" }
 BIStAddon.datasets = {}
 for key in pairs(sources) do
-    local dataset = { lists = {}, items = {} }
+    local dataset = { lists = {}, items = { P1 = {}, Budget = {} } }
     for _, class in ipairs(BISt_classes) do
         local specs = {}
         for _, spec in ipairs(class.specs) do specs[spec] = {} end
@@ -20,15 +20,15 @@ BISt_source_to_name = {
 local icon_name = "BIStIcon"
 local icon_registered = false
 
-local function enableDataSource(data_source)
-    local dataset = BIStAddon.datasets[data_source]
-    BISt_bislists, BISt_items = dataset.lists, dataset.items
-    BISt_phases_string = table.concat(BISt_phases, "/")
+function BIStAddon:selectDataset()
+    local dataset = self.datasets[self.db.char.data_source]
+    local phase = BISt_phases[self.db.char.phase_index or 1] or "P1"
+    BISt_bislists, BISt_items = dataset.lists, dataset.items[phase]
+    BISt_phases_string = BISt_phase_labels[phase]
 end
 
 function BIStAddon:changeDataSource(data_source)
     BIStAddon.db.char.data_source = data_source
-    enableDataSource(data_source)
     if BIStAddon.refreshPlayerSpecs then BIStAddon:refreshPlayerSpecs() end
     BIStAddon:initBislists()
     BIStAddon:reloadData()
@@ -84,5 +84,5 @@ function BIStAddon:initConfig()
         BIStAddon.db.char.data_source = ds
         print("|cffC79C6EBISt|r — /bist открывает списки. Источник можно выбрать вверху окна.")
     end
-    enableDataSource(ds)
+    self:selectDataset()
 end
