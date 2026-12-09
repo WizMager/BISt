@@ -58,12 +58,56 @@ function addon.showHelperTooltip(button)
     GameTooltip:AddLine("1. Скачай BISt-Helper.zip в разделе Releases на GitHub (WizMager/BISt).", 1, 1, 1, true)
     GameTooltip:AddLine("2. Распакуй архив в _forever_/Interface/AddOns.", 1, 1, 1, true)
     GameTooltip:AddLine("3. Открой папку BISt и дважды нажми BISt Update.cmd. Дальше помощник запускается при входе в Windows.", 1, 1, 1, true)
-    GameTooltip:AddLine("Если помощник выключен, откроется «Импорт JSON». Так можно обновить все спеки без Python.", 1, 0.83, 0.52, true)
+    GameTooltip:AddLine("Если помощник недоступен, появится подсказка. Чтобы обновить все спеки без Python, нажми «Импорт JSON».", 1, 0.83, 0.52, true)
     GameTooltip:Show()
 end
 
-local dialog
-function addon:openJSONImport(parent, reason)
+local dialog, updateHelp
+
+function addon:showUpdateHelp(parent, reason)
+    if dialog and dialog:IsVisible() then return end
+    local W, C = self.Widgets, self.Colors
+    if not updateHelp then
+        local panel = CreateFrame("Frame", nil, parent)
+        updateHelp = panel
+        panel:SetWidth(404)
+        panel:SetPoint("CENTER")
+        panel:SetFrameStrata("DIALOG")
+        panel:EnableMouse(true)
+        W.skin(panel, "frame", 12)
+
+        panel.title = W.text(panel, 15, C.accent, "LEFT")
+        panel.title:SetPoint("TOPLEFT", 16, -14)
+        panel.title:SetWidth(372)
+        local importGuide = W.text(panel, 13, C.textPrimary, "LEFT")
+        importGuide:SetPoint("TOPLEFT", panel.title, "BOTTOMLEFT", 0, -12)
+        importGuide:SetWidth(372)
+        importGuide:SetText("Обновить все спеки вручную\nНажми «Импорт JSON». Открой ссылку из окна в браузере, скопируй весь текст, вставь его в аддон и нажми «Применить».")
+        local helperGuide = W.text(panel, 13, C.textPrimary, "LEFT")
+        helperGuide:SetPoint("TOPLEFT", importGuide, "BOTTOMLEFT", 0, -12)
+        helperGuide:SetWidth(372)
+        helperGuide:SetText("Запустить помощник в Windows\nОткрой _forever_/Interface/AddOns/BISt и дважды нажми BISt Update.cmd. Если файла нет, распакуй BISt-Helper.zip из Releases проекта WizMager/BISt в папку AddOns. Для запуска нужен Python 3.9 или новее.")
+        panel.bodyHeight = importGuide:GetStringHeight() + helperGuide:GetStringHeight()
+
+        local open = W.button(panel, "Импорт JSON", 112, 24)
+        open:SetPoint("BOTTOMRIGHT", -110, 12)
+        open:SetScript("OnClick", function() addon:openJSONImport(parent) end)
+        local close = W.button(panel, "Закрыть", 85, 24)
+        close:SetPoint("BOTTOMRIGHT", -16, 12)
+        close:SetScript("OnClick", function() panel:Hide() end)
+        parent:HookScript("OnHide", function() panel:Hide() end)
+    end
+    updateHelp.title:SetText(reason or "Помощник BISt недоступен")
+    updateHelp:SetHeight(88 + updateHelp.title:GetStringHeight() + updateHelp.bodyHeight)
+    updateHelp:Show()
+end
+
+function addon:openJSONImport(parent)
+    if self.helperProbe then
+        self.helperProbe = nil
+        self:reloadData()
+    end
+    if updateHelp then updateHelp:Hide() end
     local W, C = self.Widgets, self.Colors
     if not dialog then
         dialog = CreateFrame("Frame", nil, parent)
@@ -79,7 +123,6 @@ function addon:openJSONImport(parent, reason)
         help:SetPoint("TOPRIGHT", -16, -9)
         help:HookScript("OnEnter", addon.showHelperTooltip)
         help:SetScript("OnClick", function(button)
-            dialog.probeAttempt = nil
             dialog.status:SetText("Для импорта JSON достаточно самого аддона.")
             addon.showHelperTooltip(button)
         end)
@@ -92,7 +135,6 @@ function addon:openJSONImport(parent, reason)
         url:SetSize(365,24)
         url:SetAutoFocus(false)
         url:SetScript("OnMouseUp", function(box)
-            dialog.probeAttempt = nil
             box:HighlightText()
         end)
         dialog.url = url
@@ -115,16 +157,12 @@ function addon:openJSONImport(parent, reason)
         input:SetTextInsets(3,3,3,3)
         area:SetScrollChild(input)
         area:EnableMouse(true)
-        area:SetScript("OnMouseDown", function() dialog.probeAttempt = nil input:SetFocus() end)
-        input:HookScript("OnMouseDown", function() dialog.probeAttempt = nil end)
+        area:SetScript("OnMouseDown", function() input:SetFocus() end)
         input:SetScript("OnCursorChanged", function(_,x,y,w,h)
             local scroll = area:GetVerticalScroll()
             local top = -y
             if top < scroll then area:SetVerticalScroll(math.max(0,top))
             elseif top+h > scroll+area:GetHeight() then area:SetVerticalScroll(top+h-area:GetHeight()) end
-        end)
-        input:SetScript("OnTextChanged", function(_, userInput)
-            if userInput then dialog.probeAttempt = nil end
         end)
         dialog.input = input
         dialog.status = W.text(dialog, 12, C.textSecond, "LEFT")
@@ -132,7 +170,6 @@ function addon:openJSONImport(parent, reason)
         local apply = W.button(dialog,"Применить",98,24)
         apply:SetPoint("BOTTOMRIGHT",-108,10)
         apply:SetScript("OnClick", function()
-            dialog.probeAttempt = nil
             local ok, message = addon:importJSON(input:GetText())
             if ok then
                 dialog:Hide()
@@ -147,15 +184,13 @@ function addon:openJSONImport(parent, reason)
         local function escape() dialog:Hide() end
         input:SetScript("OnEscapePressed", escape)
         url:SetScript("OnEscapePressed", escape)
-        dialog:SetScript("OnHide", function() dialog.probeAttempt = nil input:ClearFocus() url:ClearFocus() end)
+        dialog:SetScript("OnHide", function() input:ClearFocus() url:ClearFocus() end)
         parent:HookScript("OnHide", escape)
     end
     dialog.url:SetText("https://raw.githubusercontent.com/WizMager/BISt/data/bist-all.json")
     dialog.url:SetCursorPosition(0)
-    dialog.status:SetText(reason or "")
+    dialog.status:SetText("")
     dialog.input:SetText("")
     dialog:Show()
     dialog.input:SetFocus()
-    dialog.probeAttempt = {}
-    return dialog, dialog.probeAttempt
 end

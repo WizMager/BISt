@@ -4,7 +4,7 @@
 ## Notes: Forever BiS lists and item tooltips with per-spec updates.
 ## Author: Hellixoid
 ## Author: Dweem
-## Version: 1.5.1
+## Version: 1.5.2
 ## SavedVariables: BIStDB
 ## SavedVariablesPerCharacter: BIStManual, BIStConfirmedRequest
 ## OptionalDeps:

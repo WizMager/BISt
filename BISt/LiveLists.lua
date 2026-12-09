@@ -224,13 +224,13 @@ local function readPulse(module)
     if ok and type(pulse) == "number" then return pulse end
 end
 
-local unavailable = "Помощник недоступен. Скопируй JSON по ссылке выше."
 local function clearRequest()
     BIStManual, BIStConfirmedRequest = nil, nil
     addon.awaitingLoginUpdate = false
 end
 
 function addon:forceUpdate(key)
+    if self.helperProbe then return end
     clearRequest()
     self:reloadData()
     local frame = self:getMainFrame()
@@ -238,19 +238,23 @@ function addon:forceUpdate(key)
     local first
     if not InCombatLockdown() then first = readPulse("BISt_HelperProbe") end
     if not first or first > clicked or clicked - first > 3 then
-        self:openJSONImport(frame, unavailable)
+        self:showUpdateHelp(frame, InCombatLockdown() and "Проверка помощника доступна после боя." or nil)
         return
     end
 
-    -- The file can survive a hard process stop. Offer import immediately.
     -- Only a later pulse from the worker may initiate the helper reload.
-    local dialog, attempt = self:openJSONImport(frame, "Можно сразу вставить JSON. Проверяем помощник.")
+    local attempt = {key = key}
+    self.helperProbe = attempt
+    self:reloadData()
     C_Timer.After(2.2, function()
-        if dialog.probeAttempt ~= attempt or not dialog:IsVisible() then return end
+        if self.helperProbe ~= attempt then return end
+        self.helperProbe = nil
+        if not frame:IsVisible() then return end
         local second
         if not InCombatLockdown() then second = readPulse("BISt_HelperConfirm") end
         if not second or second <= first or second <= clicked or math.abs(time() - second) > 3 then
-            dialog.status:SetText(unavailable)
+            self:reloadData()
+            self:showUpdateHelp(frame, InCombatLockdown() and "Проверка помощника доступна после боя." or nil)
             return
         end
         local token = key .. "|" .. GetServerTime() .. "-" .. math.random(100000, 999999)
@@ -298,7 +302,7 @@ function addon:importLoginUpdate()
         clearRequest()
         local frame = self:getMainFrame()
         if frame and frame:IsShown() then
-            self:openJSONImport(frame, "Ответ помощника не пришёл. Можно импортировать JSON.")
+            self:showUpdateHelp(frame, "Помощник не ответил на запрос.")
         end
     end
     self:reloadData()

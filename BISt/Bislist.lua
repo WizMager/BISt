@@ -234,7 +234,9 @@ local function drawSpecData()
     local stamp = BIStAddon.liveDates[key]
     local check = BIStChecks and BIStChecks[key]
     local header = BISt_source_to_name[source]
-    if BIStManual and (BIStManual:match("^[^|]+|(.+)|%d+%-%d+$") == table.concat({class_name,spec_name,phase_name},"|")) then
+    if BIStAddon.helperProbe and BIStAddon.helperProbe.key == table.concat({"both", class_name, spec_name, phase_name},"|") then
+        header = header .. " - проверяем помощник"
+    elseif BIStManual and (BIStManual:match("^[^|]+|(.+)|%d+%-%d+$") == table.concat({class_name,spec_name,phase_name},"|")) then
         header = header .. (BIStAddon.awaitingLoginUpdate and " - проверяем" or " - ждём помощника")
     elseif check == "network" then
         header = header .. " - сайт недоступен"
@@ -381,6 +383,7 @@ end
 local function buildWindow()
     local f = CreateFrame("Frame", "BIStMainFrame", UIParent)
     main_frame = f
+    f:HookScript("OnHide", function() BIStAddon.helperProbe = nil end)
     f:SetSize(WIDTH, (BIStAddon.db.char.bis_list_window and BIStAddon.db.char.bis_list_window.height) or 560)
     f:SetFrameStrata("HIGH")
     f:SetToplevel(true)
