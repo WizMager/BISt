@@ -1,5 +1,5 @@
 BIStAddon = BIStAddon or {}
-BIStAddon.AddonNameAndVersion = "BISt 1.6.1"
+BIStAddon.AddonNameAndVersion = "BISt 1.7.0"
 
 BISt_char_equipment = {}
 

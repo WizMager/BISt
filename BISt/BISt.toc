@@ -4,9 +4,8 @@
 ## Notes: Forever BiS lists and item tooltips with updates for all specs.
 ## Author: Hellixoid
 ## Author: Dweem
-## Version: 1.6.1
+## Version: 1.7.0
 ## SavedVariables: BIStDB
-## SavedVariablesPerCharacter: BIStManual, BIStConfirmedRequest
 ## OptionalDeps:
 ## Category: Equipment
 ## Category-deDE: Ausrüstung

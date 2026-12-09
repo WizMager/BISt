@@ -234,11 +234,8 @@ local function drawSpecData()
     local stamp = BIStAddon.liveDates[key]
     local check = BIStChecks and BIStChecks[key]
     local header = BISt_source_to_name[source]
-    if BIStAddon.helperProbe then
-        header = header .. " - проверяем помощник"
-    elseif BIStManual and (BIStManual:match("^all|") or BIStManual:match("^[^|]+|(.+)|%d+%-%d+$") == table.concat({class_name,spec_name,phase_name},"|")) then
-        header = header .. (BIStAddon.reloadOffered == BIStManual and " - нужен /reload"
-            or BIStAddon.awaitingLoginUpdate and " - проверяем" or " - ждём помощника")
+    if BIStAddon.awaitingHelperImport then
+        header = header .. " - ждём списки"
     elseif check == "network" then
         header = header .. " - сайт недоступен"
     elseif check == "format" then
@@ -250,7 +247,7 @@ local function drawSpecData()
         and BISt_bislists[class_name][spec_name]
         and BISt_bislists[class_name][spec_name][phase_name]
     if not slots then
-        emptyText:SetText(BIStAddon.awaitingLoginUpdate and "Ожидаем список для этой специализации…"
+        emptyText:SetText(BIStAddon.awaitingHelperImport and "Ожидаем список для этой специализации…"
             or "Нажми «Импорт JSON» или «Обновить».")
         emptyText:Show()
         content:SetHeight(1)
@@ -384,7 +381,6 @@ end
 local function buildWindow()
     local f = CreateFrame("Frame", "BIStMainFrame", UIParent)
     main_frame = f
-    f:HookScript("OnHide", function() BIStAddon.helperProbe = nil end)
     f:SetSize(WIDTH, (BIStAddon.db.char.bis_list_window and BIStAddon.db.char.bis_list_window.height) or 560)
     f:SetFrameStrata("HIGH")
     f:SetToplevel(true)
@@ -536,8 +532,17 @@ local function buildWindow()
     end)
     statusText:SetPoint("RIGHT", importButton, "LEFT", -5, 0)
     statusText:SetJustifyH("LEFT")
+    local function updateAvailability()
+        local available = BIStAddon:canCheckHelper()
+        updateButton:SetEnabled(available)
+        updateButton:SetAlpha(available and 1 or 0.5)
+    end
+    if updateButton.SetMotionScriptsWhileDisabled then updateButton:SetMotionScriptsWhileDisabled(true) end
+    f:HookScript("OnShow", updateAvailability)
+    updateAvailability()
     updateButton:SetScript("OnClick", function()
         BIStAddon:forceUpdate()
+        updateAvailability()
     end)
     updateButton:HookScript("OnEnter", BIStAddon.showHelperTooltip)
     updateButton:HookScript("OnLeave", function() GameTooltip:Hide() end)

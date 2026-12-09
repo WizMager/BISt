@@ -52,62 +52,15 @@ end
 function addon.showHelperTooltip(button)
     GameTooltip:SetOwner(button, "ANCHOR_TOP")
     GameTooltip:AddLine("Помощник BISt")
-    GameTooltip:AddLine("По кнопке «Обновить» помощник скачивает списки всех специализаций с Wowhead и wowtbc.gg. Нажми «Перезагрузить», чтобы начать, или «Позже», чтобы отложить обновление.", 1, 1, 1, true)
-    GameTooltip:AddLine("Как включить", 1, 0.83, 0.52)
-    GameTooltip:AddLine("Нужен Python 3.9 или новее.", 1, 1, 1, true)
-    GameTooltip:AddLine("1. Скачай BISt-Helper.zip в разделе Releases на GitHub (WizMager/BISt).", 1, 1, 1, true)
-    GameTooltip:AddLine("2. Распакуй архив в _forever_/Interface/AddOns.", 1, 1, 1, true)
-    GameTooltip:AddLine("3. Открой папку BISt и дважды нажми BISt Update.cmd. Дальше помощник запускается при входе в Windows.", 1, 1, 1, true)
-    GameTooltip:AddLine("Если помощник недоступен, появится подсказка. Чтобы обновить все спеки без Python, нажми «Импорт JSON».", 1, 0.83, 0.52, true)
+    GameTooltip:AddLine("Для разового обновления запусти BISt Update.cmd из папки Interface/AddOns/BISt. Помощник скачает списки всех специализаций с обоих сайтов и закроется.", 1, 1, 1, true)
+    GameTooltip:AddLine("Пока идёт загрузка, нажми «Обновить», чтобы получить результат в игре. Если окно помощника уже закрылось или кнопка недоступна, введи /reload.", 1, 1, 1, true)
+    GameTooltip:AddLine("Для помощника нужны BISt-Helper.zip из Releases проекта WizMager/BISt и Python 3.9 или новее. Также можно воспользоваться кнопкой «Импорт JSON».", 1, 0.83, 0.52, true)
     GameTooltip:Show()
 end
 
-local dialog, updateHelp
-
-function addon:showUpdateHelp(parent, reason)
-    if dialog and dialog:IsVisible() then return end
-    local W, C = self.Widgets, self.Colors
-    if not updateHelp then
-        local panel = CreateFrame("Frame", nil, parent)
-        updateHelp = panel
-        panel:SetWidth(404)
-        panel:SetPoint("CENTER")
-        panel:SetFrameStrata("DIALOG")
-        panel:EnableMouse(true)
-        W.skin(panel, "frame", 12)
-
-        panel.title = W.text(panel, 15, C.accent, "LEFT")
-        panel.title:SetPoint("TOPLEFT", 16, -14)
-        panel.title:SetWidth(372)
-        local importGuide = W.text(panel, 13, C.textPrimary, "LEFT")
-        importGuide:SetPoint("TOPLEFT", panel.title, "BOTTOMLEFT", 0, -12)
-        importGuide:SetWidth(372)
-        importGuide:SetText("Обновить все спеки вручную\nНажми «Импорт JSON». Открой ссылку из окна в браузере, скопируй весь текст, вставь его в аддон и нажми «Применить».")
-        local helperGuide = W.text(panel, 13, C.textPrimary, "LEFT")
-        helperGuide:SetPoint("TOPLEFT", importGuide, "BOTTOMLEFT", 0, -12)
-        helperGuide:SetWidth(372)
-        helperGuide:SetText("Запустить помощник в Windows\nОткрой _forever_/Interface/AddOns/BISt и дважды нажми BISt Update.cmd. Если файла нет, распакуй BISt-Helper.zip из Releases проекта WizMager/BISt в папку AddOns. Для запуска нужен Python 3.9 или новее.")
-        panel.bodyHeight = importGuide:GetStringHeight() + helperGuide:GetStringHeight()
-
-        local open = W.button(panel, "Импорт JSON", 112, 24)
-        open:SetPoint("BOTTOMRIGHT", -110, 12)
-        open:SetScript("OnClick", function() addon:openJSONImport(parent) end)
-        local close = W.button(panel, "Закрыть", 85, 24)
-        close:SetPoint("BOTTOMRIGHT", -16, 12)
-        close:SetScript("OnClick", function() panel:Hide() end)
-        parent:HookScript("OnHide", function() panel:Hide() end)
-    end
-    updateHelp.title:SetText(reason or "Помощник BISt недоступен")
-    updateHelp:SetHeight(88 + updateHelp.title:GetStringHeight() + updateHelp.bodyHeight)
-    updateHelp:Show()
-end
+local dialog
 
 function addon:openJSONImport(parent)
-    if self.helperProbe then
-        self.helperProbe = nil
-        self:reloadData()
-    end
-    if updateHelp then updateHelp:Hide() end
     local W, C = self.Widgets, self.Colors
     if not dialog then
         dialog = CreateFrame("Frame", nil, parent)

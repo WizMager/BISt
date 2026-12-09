@@ -1,1 +1,2 @@
-BIStHelperPulse=0000000000
+BIStHelperPulse=0
+BIStHelperRun=""
