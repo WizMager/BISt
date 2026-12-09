@@ -21,7 +21,7 @@ BIStAddon.Colors = C
 
 local function text(parent, size, color, justify)
     local fs = parent:CreateFontString(nil, "OVERLAY")
-    fs:SetFont(W.fontPath, size or 13)
+    fs:SetFont(W.fontPath, size or 13, "")
     color = color or C.textPrimary
     fs:SetTextColor(color[1], color[2], color[3], color[4] or 1)
     if justify then fs:SetJustifyH(justify) end

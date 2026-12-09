@@ -68,7 +68,7 @@ function addon.showHelperTooltip(button)
     helpTooltip:AddLine("Для помощника нужны BISt-Helper.zip из Releases проекта WizMager/BISt и Python 3.9 или новее. Также можно воспользоваться кнопкой «Импорт JSON».", 1, 0.83, 0.52, true)
     for i = 1, helpTooltip:NumLines() do
         local line = _G["BIStHelpTooltipTextLeft" .. i]
-        if line then line:SetFont(addon.Widgets.fontPath, i == 1 and 14 or 12) end
+        if line then line:SetFont(addon.Widgets.fontPath, i == 1 and 14 or 12, "") end
     end
     helpTooltip:Show()
 end
@@ -97,7 +97,7 @@ function addon:openJSONImport(parent)
         local url = CreateFrame("EditBox", nil, dialog, "InputBoxTemplate")
         url:SetPoint("TOPLEFT", 20,-60)
         url:SetSize(365,24)
-        url:SetFont(W.fontPath, 13)
+        url:SetFont(W.fontPath, 13, "")
         url:SetAutoFocus(false)
         url:SetScript("OnMouseUp", function(box)
             box:HighlightText()
@@ -116,7 +116,7 @@ function addon:openJSONImport(parent)
         local input = CreateFrame("EditBox", nil, area)
         input:SetMultiLine(true)
         input:SetAutoFocus(false)
-        input:SetFont(W.fontPath, 12)
+        input:SetFont(W.fontPath, 12, "")
         input:SetSize(367,65)
         input:SetMaxLetters(maxBytes + 1)
         input:SetTextInsets(3,3,3,3)
