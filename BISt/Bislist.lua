@@ -547,6 +547,7 @@ local function buildWindow()
     phaseDD.label:SetPoint("RIGHT", phaseDD.chev, "LEFT", -5, 0)
 
     classDD:SetOnChange(function(ci)
+        if ci == class_index then return end
         class_index = ci; spec_index = 1
         specDD:SetOptions(specOptions(ci)); specDD:SetValue(1); specDD:SetDisabled(false)
         saveSelection(); drawSpecData()
