@@ -68,7 +68,7 @@ function addon.showHelperTooltip(button)
     if addon.windowCheckHint then helpTooltip:AddLine(addon.windowCheckHint, 1, 0.83, 0.52, true) end
     helpTooltip:AddLine("Для разового обновления запусти BISt Update.cmd из папки Interface/AddOns/BISt. Помощник скачает списки всех специализаций с обоих сайтов и закроется.", 1, 1, 1, true)
     helpTooltip:AddLine("Когда помощник закроется, открой окно BISt заново. Кнопка станет активной, если найдутся списки с более новой датой.", 1, 1, 1, true)
-    helpTooltip:AddLine("Для помощника нужны BISt-Helper.zip из Releases проекта WizMager/BISt и Python 3.9 или новее. Также можно воспользоваться кнопкой «Импорт JSON».", 1, 0.83, 0.52, true)
+    helpTooltip:AddLine("Помощник входит в BISt.zip. Для запуска нужен Python 3.9 или новее. Без Python обнови списки через «Импорт JSON».", 1, 0.83, 0.52, true)
     for i = 1, helpTooltip:NumLines() do
         local line = _G["BIStHelpTooltipTextLeft" .. i]
         if line then line:SetFont(addon.Widgets.fontPath, i == 1 and 14 or 12, "") end

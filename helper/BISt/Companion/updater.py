@@ -143,7 +143,7 @@ def main():
     if sys.argv[1:] != ["--once"]:
         return
     if not (GAME / "Wow.exe").is_file() or not (ADDON.parent / "BISt_Data").is_dir():
-        raise SystemExit("Install BISt.zip and BISt-Helper.zip under _forever_/Interface/AddOns.")
+        raise SystemExit("Распакуй BISt.zip целиком в _forever_/Interface/AddOns.")
     lock_id = hashlib.sha256(str(ADDON).lower().encode()).hexdigest()[:16]
     with (Path(tempfile.gettempdir()) / f"BISt-{lock_id}.lock").open("a+b") as lock:
         lock.seek(0)

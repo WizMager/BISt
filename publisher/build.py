@@ -59,6 +59,10 @@ def build():
             out.writestr("BISt/GuildData.lua", snapshot)
             for name in ("BISt_Data.toc", "FreshData.lua"):
                 out.write(ROOT / "BISt_Data" / name, "BISt_Data/" + name)
+            for path in (ROOT / "helper").rglob("*"):
+                if path.is_file() and path.suffix in {".cmd", ".py", ".toc", ".lua"}:
+                    out.write(path, path.relative_to(ROOT / "helper").as_posix())
+            out.write(ROOT / "publisher/sources.py", "BISt/Companion/sources.py")
         with ZipFile(archive) as check:
             if check.testzip():
                 raise ValueError("Unreadable ZIP")
@@ -78,11 +82,6 @@ def build():
             (lists / name).write_text(combined, encoding="ascii")
         (ADDON / "GuildData.lua").write_bytes(snapshot)
         archive.replace(ROOT / "BISt.zip")
-    with ZipFile(ROOT / "BISt-Helper.zip", "w", ZIP_DEFLATED) as out:
-        for path in (ROOT / "helper").rglob("*"):
-            if path.is_file() and path.suffix in {".cmd", ".py", ".toc", ".lua"}:
-                out.write(path, path.relative_to(ROOT / "helper").as_posix())
-        out.write(ROOT / "publisher/sources.py", "BISt/Companion/sources.py")
     print(f"Built BISt.zip with {len(records)} verified lists.")
 
 

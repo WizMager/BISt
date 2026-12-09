@@ -28,7 +28,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="bist-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
-          gh release create "$tag" BISt.zip BISt-Helper.zip lists/*.json --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "BISt · $(date -u +%F)" --notes "[Открыть общий JSON в браузере](https://raw.githubusercontent.com/$GITHUB_REPOSITORY/data/bist-all-v2.json)"
+          gh release create "$tag" BISt.zip lists/*.json --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "BISt · $(date -u +%F)" --notes "[Скачать аддон с помощником (BISt.zip)](https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/BISt.zip) · [Открыть общий JSON в браузере](https://raw.githubusercontent.com/$GITHUB_REPOSITORY/data/bist-all-v2.json)"
       - name: Publish the same JSON for copying in the browser
         env:
           GH_TOKEN: ${{ github.token }}
