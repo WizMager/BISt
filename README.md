@@ -6,7 +6,7 @@ BISt показывает экипировку для 28 специализац�
 
 ## Установка
 
-1. Скачайте [BISt.zip](https://github.com/WizMager/BISt/releases/latest/download/BISt.zip) и распакуйте его в `_forever_/Interface/AddOns`. Внутри четыре папки: `BISt`, `BISt_Data`, `BISt_HelperProbe` и `BISt_HelperConfirm`. Распакуйте их рядом, сохраняя имена.
+1. Скачайте [BISt.zip](https://github.com/WizMager/BISt/releases/latest/download/BISt.zip) и распакуйте его в `_forever_/Interface/AddOns`. Внутри четыре папки: `BISt`, `BISt_Data`, `BISt_HelperProbe` и `BISt_HelperConfirm`. Распакуйте их в папку с аддонами.
 2. Войдите в игру. Если клиент уже открыт, введите `/reload`. Откройте списки командой `/bist` или левым щелчком по значку у миникарты. При вступлении в бой окно BISt автоматически закрывается.
 
 В архив входят готовые списки и помощник для Windows. Аддон и импорт JSON работают без Python.
