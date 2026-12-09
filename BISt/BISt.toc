@@ -1,10 +1,10 @@
 ## Interface: 16001
 ## Title: BISt
 ## IconTexture: Interface\AddOns\BISt\icons\gnome.tga
-## Notes: Forever BiS lists and item tooltips with per-spec updates.
+## Notes: Forever BiS lists and item tooltips with updates for all specs.
 ## Author: Hellixoid
 ## Author: Dweem
-## Version: 1.5.3
+## Version: 1.6.0
 ## SavedVariables: BIStDB
 ## SavedVariablesPerCharacter: BIStManual, BIStConfirmedRequest
 ## OptionalDeps:

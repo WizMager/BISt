@@ -52,7 +52,7 @@ end
 function addon.showHelperTooltip(button)
     GameTooltip:SetOwner(button, "ANCHOR_TOP")
     GameTooltip:AddLine("Помощник BISt")
-    GameTooltip:AddLine("Это фоновая программа для Windows. Когда ты нажимаешь «Обновить», она скачивает списки выбранного спека с Wowhead и wowtbc.gg. После проверки связи нажми «Перезагрузить» или отложи обновление.", 1, 1, 1, true)
+    GameTooltip:AddLine("По кнопке «Обновить» помощник скачивает списки всех специализаций с Wowhead и wowtbc.gg. Нажми «Перезагрузить», чтобы начать, или «Позже», чтобы отложить обновление.", 1, 1, 1, true)
     GameTooltip:AddLine("Как включить", 1, 0.83, 0.52)
     GameTooltip:AddLine("Нужен Python 3.9 или новее.", 1, 1, 1, true)
     GameTooltip:AddLine("1. Скачай BISt-Helper.zip в разделе Releases на GitHub (WizMager/BISt).", 1, 1, 1, true)

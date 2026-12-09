@@ -234,9 +234,9 @@ local function drawSpecData()
     local stamp = BIStAddon.liveDates[key]
     local check = BIStChecks and BIStChecks[key]
     local header = BISt_source_to_name[source]
-    if BIStAddon.helperProbe and BIStAddon.helperProbe.key == table.concat({"both", class_name, spec_name, phase_name},"|") then
+    if BIStAddon.helperProbe then
         header = header .. " - проверяем помощник"
-    elseif BIStManual and (BIStManual:match("^[^|]+|(.+)|%d+%-%d+$") == table.concat({class_name,spec_name,phase_name},"|")) then
+    elseif BIStManual and (BIStManual:match("^all|") or BIStManual:match("^[^|]+|(.+)|%d+%-%d+$") == table.concat({class_name,spec_name,phase_name},"|")) then
         header = header .. (BIStAddon.reloadOffered == BIStManual and " - нужен /reload"
             or BIStAddon.awaitingLoginUpdate and " - проверяем" or " - ждём помощника")
     elseif check == "network" then
@@ -537,10 +537,7 @@ local function buildWindow()
     statusText:SetPoint("RIGHT", importButton, "LEFT", -5, 0)
     statusText:SetJustifyH("LEFT")
     updateButton:SetScript("OnClick", function()
-        local cls, spec, phase = currentNames()
-        if cls and spec and phase then
-            BIStAddon:forceUpdate(table.concat({"both", cls, spec, phase}, "|"))
-        end
+        BIStAddon:forceUpdate()
     end)
     updateButton:HookScript("OnEnter", BIStAddon.showHelperTooltip)
     updateButton:HookScript("OnLeave", function() GameTooltip:Hide() end)

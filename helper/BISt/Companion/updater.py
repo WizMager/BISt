@@ -1,5 +1,5 @@
 """Fetch equipment lists only for explicit BISt update requests."""
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from datetime import datetime, timezone
 import hashlib
 from http.client import HTTPException
@@ -21,7 +21,7 @@ ADDON = Path(__file__).resolve().parents[1]
 GAME = ADDON.parents[2]
 SOURCES = ("wowtbc", "wh")
 ENTRY = re.compile(r'^(BIStAuto|BIStChecks|BIStVerified|BIStReceipts)\["([a-zA-Z0-9 |.-]+)"\] = "([a-zA-Z0-9 |:;,.-]+)"$')
-MANUAL = re.compile(r'^BIStManual\s*=\s*"((both|wh|wowtbc)\|([A-Za-z]+)\|([A-Za-z ]+)\|P1\|\d+-\d+)"\s*$', re.M)
+MANUAL = re.compile(r'^BIStManual\s*=\s*"((?:all|(both|wh|wowtbc)\|([A-Za-z]+)\|([A-Za-z ]+)\|P1)\|\d+-\d+)"\s*$', re.M)
 LOGGER = logging.getLogger("BISt")
 
 
@@ -83,18 +83,28 @@ def fetch_result(source, cls, spec, fetch=download):
         return "format", ""
 
 
-def process_request(path, store, pool, fetch=fetch_result):
+def process_request(path, store, pool, fetch=fetch_result, presence=None):
     match = MANUAL.search(path.read_text("utf-8-sig"))
     if not match:
         return False
     token, selection, cls, spec = match.groups()
     receipts = store["BIStReceipts"]
-    if spec not in SPECS.get(cls, ()) or token in receipts:
+    if token in receipts:
         return False
-    sources = SOURCES if selection == "both" else (selection,)
-    jobs = {src: pool.submit(fetch, src, cls, spec) for src in sources}
+    if selection is None:
+        targets = [(src, cls, spec) for cls, specs in SPECS.items() for spec in specs for src in SOURCES]
+    elif spec in SPECS.get(cls, ()):
+        targets = [(src, cls, spec) for src in (SOURCES if selection == "both" else (selection,))]
+    else:
+        return False
+    jobs = {target: pool.submit(fetch, *target) for target in targets}
+    if presence:
+        pending = set(jobs.values())
+        while pending:
+            _, pending = wait(pending, timeout=1)
+            presence.write(int(time.time()))
     results = []
-    for src, job in jobs.items():
+    for (src, cls, spec), job in jobs.items():
         status, payload = job.result()
         key = "|".join((src, cls, spec, "P1"))
         store["BIStChecks"][key] = status
@@ -102,7 +112,10 @@ def process_request(path, store, pool, fetch=fetch_result):
             store["BIStAuto"][key] = payload
             store["BIStVerified"][key] = str(int(time.time()))
         results.append(status)
-    receipts[token] = results[0] if len(set(results)) == 1 else ("partial" if "ok" in results else "failed")
+    if selection is None:
+        receipts[token] = f'{results.count("ok")} of {len(results)}'
+    else:
+        receipts[token] = results[0] if len(set(results)) == 1 else ("partial" if "ok" in results else "failed")
     while len(receipts) > 128:
         oldest = min(receipts, key=lambda value: int(value.rsplit("|", 1)[1].split("-")[0]))
         del receipts[oldest]
@@ -124,7 +137,7 @@ class HelperPresence:
         for path in self.paths:
             with path.open("r+b", buffering=0) as stream:
                 stream.seek(len(b"BIStHelperPulse="))
-                stream.write(digits)
+                stream.write(digits + b"\nBIStHelperBulkPulse=" + digits + b"\n")
         self.last = stamp
 
     def __enter__(self):
@@ -157,13 +170,13 @@ def watch():
         seen = {}
         dirty = False
         LOGGER.info("Ready for manual update requests")
-        with HelperPresence(ADDON.parent) as presence, ThreadPoolExecutor(max_workers=2) as pool:
+        with HelperPresence(ADDON.parent) as presence, ThreadPoolExecutor(max_workers=4) as pool:
             while True:
                 try:
                     presence.write(int(time.time()))
                     current = saved_files(accounts)
                     for path, stamp in current.items():
-                        if seen.get(path) != stamp and process_request(path, store, pool):
+                        if seen.get(path) != stamp and process_request(path, store, pool, presence=presence):
                             dirty = True
                     seen = current
                     if dirty:

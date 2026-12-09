@@ -209,19 +209,24 @@ local function acceptReceipt()
         or result == "partial" and "Обновлён один источник. Второй пока недоступен."
         or result == "network" and "Сайт недоступен. Сохранённый список остался в окне."
         or "Не удалось прочитать список с сайта."
+    local count, total = result:match("^(%d+) of (%d+)$")
+    if count then
+        text = "Обновлено списков: " .. count .. " из " .. total .. "."
+        if count ~= total then text = text .. " Для остальных сохранены прежние данные." end
+    end
     print("|cffc79c6eBISt|r — " .. text)
 end
 
 -- WoW can load each optional status module once per UI session. Never reuse
 -- a previous read as evidence that the worker is still running.
 local function readPulse(module)
-    BIStHelperPulse = nil
+    BIStHelperPulse, BIStHelperBulkPulse = nil, nil
     if C_AddOns.DoesAddOnExist and not C_AddOns.DoesAddOnExist(module) then return end
     if C_AddOns.IsAddOnLoaded(module) then return end
     local ok = C_AddOns.LoadAddOn(module)
-    local pulse = BIStHelperPulse
-    BIStHelperPulse = nil
-    if ok and type(pulse) == "number" then return pulse end
+    local pulse, bulkPulse = BIStHelperPulse, BIStHelperBulkPulse
+    BIStHelperPulse, BIStHelperBulkPulse = nil, nil
+    if ok and type(pulse) == "number" then return pulse, pulse == bulkPulse end
 end
 
 local function clearRequest()
@@ -232,7 +237,7 @@ end
 -- Reload requires a hardware event. The timer only opens the confirmation;
 -- the actual reload runs synchronously inside Blizzard's button click.
 local reloadDialog = {
-    text = "Запрос для %s готов. Перезагрузить интерфейс и обновить списки? Если выбрать «Позже», запрос отправится при следующем /reload или выходе из игры.",
+    text = "%s",
     button1 = "Перезагрузить",
     button2 = "Позже",
     timeout = 0,
@@ -248,47 +253,56 @@ local reloadDialog = {
     end,
 }
 
-local function offerUpdateReload(token)
-    local cls, spec = token:match("^[^|]+|([^|]+)|([^|]+)|")
+local function offerUpdateReload(token, alreadySent)
     StaticPopupDialogs["BIST_CONFIRM_UPDATE_RELOAD"] = reloadDialog
-    if not StaticPopup_Show("BIST_CONFIRM_UPDATE_RELOAD", cls .. " / " .. spec, nil, token) then
+    local message = alreadySent and "Запрос уже отправлен. Перезагрузить интерфейс, чтобы проверить готовность списков?"
+        or "Обновить все специализации с Wowhead и wowtbc.gg? Нажми «Перезагрузить», чтобы начать. Если выбрать «Позже», запрос отправится при следующем /reload или выходе из игры."
+    if not StaticPopup_Show("BIST_CONFIRM_UPDATE_RELOAD", message, nil, token) then
         print("|cffc79c6eBISt|r — Запрос готов. Для обновления введи /reload.")
     end
 end
 
-function addon:forceUpdate(key)
-    if self.helperProbe then return end
+function addon:forceUpdate()
+    if self.helperProbe or self.awaitingLoginUpdate then return end
     if self.reloadOffered and self.reloadOffered == BIStManual then
         offerUpdateReload(BIStManual)
+        return
+    end
+    if BIStManual and BIStManual == BIStConfirmedRequest and BIStManual:match("^all|") then
+        offerUpdateReload(BIStManual, true)
         return
     end
     clearRequest()
     self:reloadData()
     local frame = self:getMainFrame()
     local clicked = time()
-    local first
-    if not InCombatLockdown() then first = readPulse("BISt_HelperProbe") end
+    local first, supportsBulk
+    if not InCombatLockdown() then first, supportsBulk = readPulse("BISt_HelperProbe") end
     if not first or first > clicked or clicked - first > 3 then
         self:showUpdateHelp(frame, InCombatLockdown() and "Проверка помощника доступна после боя." or nil)
         return
     end
+    if not supportsBulk then
+        self:showUpdateHelp(frame, "Для всех спеков нужен новый помощник. Распакуй свежий BISt-Helper.zip и перезапусти помощник.")
+        return
+    end
 
     -- Only a later pulse from the worker may initiate the helper reload.
-    local attempt = {key = key}
+    local attempt = {}
     self.helperProbe = attempt
     self:reloadData()
     C_Timer.After(2.2, function()
         if self.helperProbe ~= attempt then return end
         self.helperProbe = nil
         if not frame:IsVisible() then return end
-        local second
-        if not InCombatLockdown() then second = readPulse("BISt_HelperConfirm") end
-        if not second or second <= first or second <= clicked or math.abs(time() - second) > 3 then
+        local second, bulk
+        if not InCombatLockdown() then second, bulk = readPulse("BISt_HelperConfirm") end
+        if not bulk or second <= first or second <= clicked or math.abs(time() - second) > 3 then
             self:reloadData()
             self:showUpdateHelp(frame, InCombatLockdown() and "Проверка помощника доступна после боя." or nil)
             return
         end
-        local token = key .. "|" .. GetServerTime() .. "-" .. math.random(100000, 999999)
+        local token = "all|" .. GetServerTime() .. "-" .. math.random(100000, 999999)
         BIStManual, BIStConfirmedRequest = token, token
         self.reloadOffered = token
         self:reloadData()
@@ -332,10 +346,15 @@ function addon:importLoginUpdate()
         acceptReceipt()
     end
     if BIStManual then
-        clearRequest()
-        local frame = self:getMainFrame()
-        if frame and frame:IsShown() then
-            self:showUpdateHelp(frame, "Помощник не ответил на запрос.")
+        local started = tonumber(BIStManual:match("^all|(%d+)%-"))
+        if started and GetServerTime() - started < 600 then
+            print("|cffc79c6eBISt|r — Полный список пока не готов. Результат появится при следующем /reload или входе в игру.")
+        else
+            clearRequest()
+            local frame = self:getMainFrame()
+            if frame and frame:IsShown() then
+                self:showUpdateHelp(frame, "Помощник не ответил на запрос.")
+            end
         end
     end
     self:reloadData()
