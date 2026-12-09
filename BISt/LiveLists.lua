@@ -229,8 +229,39 @@ local function clearRequest()
     addon.awaitingLoginUpdate = false
 end
 
+-- Reload requires a hardware event. The timer only opens the confirmation;
+-- the actual reload runs synchronously inside Blizzard's button click.
+local reloadDialog = {
+    text = "Запрос для %s готов. Перезагрузить интерфейс и обновить списки? Если выбрать «Позже», запрос отправится при следующем /reload или выходе из игры.",
+    button1 = "Перезагрузить",
+    button2 = "Позже",
+    timeout = 0,
+    whileDead = true,
+    hideOnEscape = true,
+    OnAccept = function(_, token)
+        if not token or token ~= BIStManual or token ~= BIStConfirmedRequest then return end
+        if InCombatLockdown() then
+            print("|cffc79c6eBISt|r — Запрос сохранён. После боя введи /reload.")
+            return
+        end
+        if C_UI and C_UI.Reload then C_UI.Reload() else ReloadUI() end
+    end,
+}
+
+local function offerUpdateReload(token)
+    local cls, spec = token:match("^[^|]+|([^|]+)|([^|]+)|")
+    StaticPopupDialogs["BIST_CONFIRM_UPDATE_RELOAD"] = reloadDialog
+    if not StaticPopup_Show("BIST_CONFIRM_UPDATE_RELOAD", cls .. " / " .. spec, nil, token) then
+        print("|cffc79c6eBISt|r — Запрос готов. Для обновления введи /reload.")
+    end
+end
+
 function addon:forceUpdate(key)
     if self.helperProbe then return end
+    if self.reloadOffered and self.reloadOffered == BIStManual then
+        offerUpdateReload(BIStManual)
+        return
+    end
     clearRequest()
     self:reloadData()
     local frame = self:getMainFrame()
@@ -259,7 +290,9 @@ function addon:forceUpdate(key)
         end
         local token = key .. "|" .. GetServerTime() .. "-" .. math.random(100000, 999999)
         BIStManual, BIStConfirmedRequest = token, token
-        if C_UI and C_UI.Reload then C_UI.Reload() else ReloadUI() end
+        self.reloadOffered = token
+        self:reloadData()
+        offerUpdateReload(token)
     end)
 end
 

@@ -237,7 +237,8 @@ local function drawSpecData()
     if BIStAddon.helperProbe and BIStAddon.helperProbe.key == table.concat({"both", class_name, spec_name, phase_name},"|") then
         header = header .. " - проверяем помощник"
     elseif BIStManual and (BIStManual:match("^[^|]+|(.+)|%d+%-%d+$") == table.concat({class_name,spec_name,phase_name},"|")) then
-        header = header .. (BIStAddon.awaitingLoginUpdate and " - проверяем" or " - ждём помощника")
+        header = header .. (BIStAddon.reloadOffered == BIStManual and " - нужен /reload"
+            or BIStAddon.awaitingLoginUpdate and " - проверяем" or " - ждём помощника")
     elseif check == "network" then
         header = header .. " - сайт недоступен"
     elseif check == "format" then
