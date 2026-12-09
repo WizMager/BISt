@@ -274,8 +274,8 @@ function addon:checkWindowLists()
         end
     end
     if not checked then
-        self.windowCheckLabel = "Нужен /reload"
-        self.windowCheckHint = "Чтобы снова прочитать файлы с диска, введи /reload."
+        -- Without a fresh read the button still reflects the last known lists.
+        self.windowCheckHint = "Показан результат последней проверки. Если после неё помощник скачал новые списки, введи /reload, чтобы применить их."
     end
     pendingDates = {}
     for key, payload in pairs(BIStAuto or {}) do
