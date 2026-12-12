@@ -5,7 +5,8 @@ local defaults = {
     theme = "original",
     class_index = 1,
     spec_index = 1,
-    phase_index = 1,
+    phase_index = 1, -- previous versions saved the pre-raid/budget index
+    setChoices = {},
     minimap = { hide = false },
     minimap_icon = true,
     filter_class_names = false,

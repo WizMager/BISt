@@ -250,7 +250,7 @@ end
 local function openDropdownList(dd)
     local list = ensureList()
     local opts = dd.options or {}
-    local width = math.max(dd:GetWidth(), 120)
+    local width = math.max(dd:GetWidth(), dd.menuWidth or 120)
     for _, b in ipairs(list.buttons) do b:Hide() end
     local y = -4
     for i, opt in ipairs(opts) do

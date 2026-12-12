@@ -28,7 +28,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="bist-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
-          gh release create "$tag" BISt.zip lists/*.json --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "BISt · $(date -u +%F)" --notes "[Скачать аддон с помощником (BISt.zip)](https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/BISt.zip) · [Открыть общий JSON в браузере](https://raw.githubusercontent.com/$GITHUB_REPOSITORY/data/bist-all-v2.json)"
+          gh release create "$tag" BISt.zip lists/*.json --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "BISt · $(date -u +%F)" --notes "[Скачать аддон с помощником (BISt.zip)](https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/BISt.zip) · [Открыть общий JSON в браузере](https://raw.githubusercontent.com/$GITHUB_REPOSITORY/data/bist-all-v3.json)"
       - name: Publish the same JSON for copying in the browser
         env:
           GH_TOKEN: ${{ github.token }}
@@ -39,7 +39,7 @@ jobs:
             gh api -X POST "$repo/git/refs" -f ref=refs/heads/data -f sha="$GITHUB_SHA" --silent
           fi
           listing=$(gh api "$repo/contents?ref=data")
-          for file in bist-all.json bist-all-v2.json; do
+          for file in bist-all.json bist-all-v2.json bist-all-v3.json; do
             sha=$(jq -r --arg file "$file" '.[] | select(.name == $file) | .sha' <<< "$listing")
             if [[ "$sha" != "$(git hash-object "lists/$file")" ]]; then
               jq -n --arg sha "$sha" --rawfile json "lists/$file" \

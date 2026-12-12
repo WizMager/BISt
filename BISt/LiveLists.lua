@@ -41,11 +41,11 @@ for _, name in ipairs({"Head","Neck","Shoulder","Back","Chest","Wrist","Hands","
     "Finger","Finger 1","Finger 2","Trinket","Trinket 1","Trinket 2","Weapon","Weapon 1H","Weapon 2H",
     "Dagger","Off hand","Ranged","Relic"}) do validSlots[name] = true end
 
-local function decode(payload, phase)
+local function decode(payload, phase, partial)
     if #payload > 32000 then return end
     local stamp, data = payload:match("^([^|]+)|(.+)$")
     if not stamp or not stamp:match("^%d%d%d%d%-%d%d%-%d%d %d%d:%d%d UTC$") then return end
-    if phase == "Budget" and data == "unavailable" then return stamp, {} end
+    if (phase == "Sets" or phase == "Budget") and data == "unavailable" then return stamp, {} end
     if data:sub(1,1) == ";" or data:sub(-1) == ";" or data:find(";;", 1, true) then return end
     local slots, names = {}, {}
     for line in data:gmatch("[^;]+") do
@@ -68,16 +68,18 @@ local function decode(payload, phase)
         end
         slots[#slots + 1] = slot
     end
-    for _, required in ipairs({"Head", "Neck", "Shoulder", "Back", "Chest", "Wrist", "Hands", "Waist", "Legs", "Feet"}) do
-        if not names[required] then return end
+    if not partial then
+        for _, required in ipairs({"Head", "Neck", "Shoulder", "Back", "Chest", "Wrist", "Hands", "Waist", "Legs", "Feet"}) do
+            if not names[required] then return end
+        end
+        if not ((names.Finger or names["Finger 1"] or names["Finger 2"])
+            and (names.Trinket or names["Trinket 1"] or names["Trinket 2"])
+            and (names.Weapon or names["Weapon 1H"] or names["Weapon 2H"])) then return end
     end
-    if (names.Finger or names["Finger 1"] or names["Finger 2"])
-        and (names.Trinket or names["Trinket 1"] or names["Trinket 2"])
-        and (names.Weapon or names["Weapon 1H"] or names["Weapon 2H"]) then
-        mergePairedSlots(slots, "Finger")
-        mergePairedSlots(slots, "Trinket")
-        return stamp, slots
-    end
+    if #slots == 0 then return end
+    mergePairedSlots(slots, "Finger")
+    mergePairedSlots(slots, "Trinket")
+    return stamp, slots
 end
 
 local function replaceRanks(items, cls, spec, slots)
@@ -110,10 +112,43 @@ local function replaceRanks(items, cls, spec, slots)
     end
 end
 
+local function rankGroup(name)
+    local n = name:lower():gsub("%-", " ")
+    if n == "raid bis" or n == "raid best in slot" then return "Raid" end
+    if n == "pre raid" or n == "pre raid bis" or n == "pre raid best in slot" then return "P1" end
+    if n:find("budget", 1, true) or n == "pre raid (realistic)" then return "Budget" end
+    return name
+end
+
+-- A complete catalog is one dated snapshot: labels, order, and rows change together.
+local function decodeSnapshot(payload, phase)
+    if phase ~= "Sets" then return decode(payload, phase) end
+    if #payload > 512 * 1024 then return end
+    local stamp, data = payload:match("^([^|]+)|(.+)$")
+    if not stamp or data:sub(-1) == "/" or data:sub(1,1) == "/" or data:find("//",1,true) then return end
+    local options, lists, groups = {}, {}, {}
+    for entry in data:gmatch("[^/]+") do
+        local hex, rows = entry:match("^([0-9a-f]+)=(.+)$")
+        if not hex or #hex > 320 or #hex % 2 ~= 0 or #options >= 100 then return end
+        local name = hex:gsub("..", function(digits) return string.char(tonumber(digits,16)) end)
+        if name:find("[%c|]") or lists[name] then return end
+        local _, slots = decode(stamp .. "|" .. rows, "Sets", name:match("^Level %d+$"))
+        if not slots then return end
+        lists[name] = slots
+        local group = rankGroup(name)
+        groups[group] = (groups[group] or 0) + 1
+        options[#options+1] = {value=name, text=name == "Raid BiS" and "Raid" or name, group=group}
+    end
+    for _, opt in ipairs(options) do
+        if groups[opt.group] > 1 then opt.group = opt.value end
+    end
+    if #options > 0 then return stamp, lists, options end
+end
+
 local function snapshotTarget(key)
     if type(key) ~= "string" then return end
     local src, cls, spec, phase = key:match("^(%a+)|([%a ]+)|([%a ]+)|([%w]+)$")
-    if not BISt_phase_labels[phase] then return end
+    if phase ~= "Sets" and not BISt_phase_labels[phase] then return end
     local dataset = addon.datasets[src]
     local phases = dataset and dataset.lists[cls] and dataset.lists[cls][spec]
     return phases, dataset, cls, spec, phase
@@ -122,10 +157,27 @@ end
 local function applySnapshot(key, payload)
     local phases, dataset, cls, spec, phase = snapshotTarget(key)
     if not phases or type(payload) ~= "string" then return false end
-    local stamp, slots = decode(payload, phase)
+    local stamp, slots, options = decodeSnapshot(payload, phase)
     if not slots then return false end
-    phases[phase] = #slots > 0 and slots or nil
-    replaceRanks(dataset.items[phase], cls, spec, slots)
+    local target = cls .. "|" .. spec
+    if options then
+        local previous = dataset.catalogs[target] or {{value="P1"}, {value="Budget"}}
+        for _, opt in ipairs(previous) do
+            phases[opt.value] = nil
+            replaceRanks(dataset.items[opt.group or opt.value], cls, spec, {})
+        end
+        dataset.catalogs[target] = options
+        for _, opt in ipairs(options) do
+            local outfit = slots[opt.value]
+            phases[opt.value] = #outfit > 0 and outfit or nil
+            dataset.items[opt.group] = dataset.items[opt.group] or {}
+            replaceRanks(dataset.items[opt.group], cls, spec, outfit)
+        end
+    else
+        if dataset.catalogs[target] then return false end
+        phases[phase] = #slots > 0 and slots or nil
+        replaceRanks(dataset.items[phase], cls, spec, slots)
+    end
     addon.liveDates[key] = stamp
     return true
 end
@@ -156,7 +208,14 @@ local function prepareJSON(record, incoming)
             end
         end
     end
-    if not specIndex or record.phase ~= "P1" then return false, "Неизвестная специализация или фаза." end
+    local catalog = record.format == "BISt-3"
+    if not specIndex or record.phase ~= (catalog and "Sets" or "P1") then return false, "Неизвестная специализация или фаза." end
+    if not catalog then
+        local target = record.class .. "|" .. record.spec
+        if addon.datasets.wh.catalogs[target] or addon.datasets.wowtbc.catalogs[target] then
+            return false, "В этом файле нет вкладок. Скопируй свежий JSON по ссылке выше."
+        end
+    end
     local stamp = record.checked
     local y,m,d,h,mi = stamp:match("^(%d%d%d%d)%-(%d%d)%-(%d%d) (%d%d):(%d%d) UTC$")
     if not y then return false, "Некорректная дата списка." end
@@ -168,12 +227,12 @@ local function prepareJSON(record, incoming)
         return false, "Некорректная дата списка."
     end
     for _, src in ipairs({"wh","wowtbc"}) do
-        for _, phase in ipairs(BISt_phases) do
+        for _, phase in ipairs(catalog and {"Sets"} or BISt_phases) do
             local value = record[phase == "Budget" and src .. "budget" or src]
             if value then
                 local key = table.concat({src, record.class, record.spec, phase}, "|")
                 local payload = stamp .. "|" .. value
-                if not decode(payload, phase) then return false, "Некорректный список предметов: " .. src end
+                if not decodeSnapshot(payload, phase) then return false, "Некорректный список предметов: " .. src end
                 if not addon.liveDates[key] or stamp >= addon.liveDates[key] then incoming[key] = payload end
             end
         end
@@ -244,6 +303,7 @@ function addon:loadFreshLists()
     importPublished(BIStGuildLists)
     importHelperData(BIStDB.checkListsOnReload)
     BIStDB.checkListsOnReload = nil
+    self:selectDataset()
 end
 
 -- Only opening the window reads disk. The first file works with older helpers
@@ -280,8 +340,10 @@ function addon:checkWindowLists()
     pendingDates = {}
     for key, payload in pairs(BIStAuto or {}) do
         local stamp = type(payload) == "string" and payload:match("^([^|]+)|")
-        local phases, _, _, _, phase = snapshotTarget(key)
-        if phases and stamp and (not self.liveDates[key] or stamp > self.liveDates[key]) and decode(payload, phase) then
+        local phases, dataset, cls, spec, phase = snapshotTarget(key)
+        if phases and stamp and (not self.liveDates[key] or stamp > self.liveDates[key])
+            and (phase == "Sets" or not dataset.catalogs[cls .. "|" .. spec])
+            and decodeSnapshot(payload, phase) then
             pendingDates[key] = stamp
         end
     end

@@ -9,7 +9,7 @@ local statusText
 local emptyText
 local drawGeneration = 0
 
-local class_index, spec_index, phase_index
+local class_index, spec_index
 
 local WIDTH = 450
 local PAD = 12
@@ -224,8 +224,7 @@ local function currentNames()
     local cl = BISt_classes and BISt_classes[class_index]
     if not cl then return nil end
     local sp = cl.specs and cl.specs[spec_index]
-    local ph = BISt_phases and BISt_phases[phase_index]
-    return cl.name, sp, ph
+    return cl.name, sp, BIStAddon.selectedSet
 end
 
 local function drawItems(slot, top, row)
@@ -288,7 +287,8 @@ local function drawSpecData()
         content:SetHeight(1); if scroll then scroll.updateThumb() end; return
     end
     local source = BIStAddon.db.char.data_source
-    local key = table.concat({source, class_name, spec_name, phase_name}, "|")
+    local catalog = BIStAddon.datasets[source].catalogs[class_name .. "|" .. spec_name]
+    local key = table.concat({source, class_name, spec_name, catalog and "Sets" or phase_name}, "|")
     local stamp = BIStAddon.liveDates[key]
     local check = BIStChecks and BIStChecks[key]
     local header = BISt_source_to_name[source]
@@ -303,7 +303,9 @@ local function drawSpecData()
         and BISt_bislists[class_name][spec_name]
         and BISt_bislists[class_name][spec_name][phase_name]
     if not slots then
-        if phase_name == "Budget" and stamp then
+        if catalog then
+            emptyText:SetText("Автор пока не добавил предметы в эту вкладку.")
+        elseif phase_name == "Budget" and stamp then
             emptyText:SetText("У источника нет бюджетного комплекта для этого спека.")
         else
             emptyText:SetText("Нажми «Импорт JSON» или «Обновить».")
@@ -391,14 +393,6 @@ local function specOptions(ci)
     return opts
 end
 
-local function phaseOptions()
-    local opts = {}
-    for pi, ph in ipairs(BISt_phases or {}) do
-        opts[#opts + 1] = { text = BISt_phase_labels[ph], value = pi }
-    end
-    return opts
-end
-
 local function refreshHighlightBtn()
     -- Highlight mode is configured in the settings panel; nothing to update here.
 end
@@ -406,14 +400,12 @@ end
 local function saveSelection()
     BIStAddon.db.char.class_index = class_index
     BIStAddon.db.char.spec_index = spec_index
-    BIStAddon.db.char.phase_index = phase_index
 end
 
 local function clampSelection()
     if not BISt_classes[class_index] then class_index = 1 end
     local cl = BISt_classes[class_index]
     if not cl.specs[spec_index] then spec_index = 1 end
-    if not (BISt_phases and BISt_phases[phase_index]) then phase_index = 1 end
 end
 
 -- window --------------------------------------------------------------------
@@ -542,6 +534,7 @@ local function buildWindow()
     specDD = W.dropdown(toolbar, 150); specDD:SetPoint("LEFT", classDD, "RIGHT", 8, 0)
     phaseDD = W.dropdown(toolbar, 130); phaseDD:SetPoint("LEFT", specDD, "RIGHT", 8, 0)
 
+    phaseDD.menuWidth = 250
     phaseDD.label:ClearAllPoints()
     phaseDD.label:SetPoint("LEFT", 9, 0)
     phaseDD.label:SetPoint("RIGHT", phaseDD.chev, "LEFT", -5, 0)
@@ -549,13 +542,12 @@ local function buildWindow()
     classDD:SetOnChange(function(ci)
         if ci == class_index then return end
         class_index = ci; spec_index = 1
-        specDD:SetOptions(specOptions(ci)); specDD:SetValue(1); specDD:SetDisabled(false)
-        saveSelection(); drawSpecData()
+        saveSelection(); BIStAddon:reloadData(); BIStAddon:refreshVisibleTooltip()
     end)
-    specDD:SetOnChange(function(si) spec_index = si; saveSelection(); drawSpecData() end)
-    phaseDD:SetOnChange(function(pi)
-        phase_index = pi
-        saveSelection()
+    specDD:SetOnChange(function(si) spec_index = si; saveSelection(); BIStAddon:reloadData(); BIStAddon:refreshVisibleTooltip() end)
+    phaseDD:SetOnChange(function(value)
+        local _, key = BIStAddon:phaseOptions()
+        BIStAddon.db.char.setChoices[key] = value
         BIStAddon:selectDataset()
         drawSpecData()
         BIStAddon:refreshVisibleTooltip()
@@ -647,13 +639,12 @@ function BIStAddon:reloadData()
     if not BISt_classes then return end
     class_index = BIStAddon.db.char.class_index or 1
     spec_index = BIStAddon.db.char.spec_index or 1
-    phase_index = BIStAddon.db.char.phase_index or 1
     clampSelection()
     self:selectDataset()
     if main_frame then
         classDD:SetOptions(classOptions()); classDD:SetValue(class_index)
         specDD:SetOptions(specOptions(class_index)); specDD:SetValue(spec_index); specDD:SetDisabled(false)
-        phaseDD:SetOptions(phaseOptions()); phaseDD:SetValue(phase_index)
+        phaseDD:SetOptions(self:phaseOptions()); phaseDD:SetValue(self.selectedSet)
         refreshHighlightBtn()
         if main_frame.refreshSource then main_frame.refreshSource() end
         main_frame.refreshUpdateButton()
@@ -698,7 +689,6 @@ function BIStAddon:initBislists()
     C = BIStAddon.Colors
     class_index = BIStAddon.db.char.class_index or 1
     spec_index = BIStAddon.db.char.spec_index or 1
-    phase_index = BIStAddon.db.char.phase_index or 1
     if not SlashCmdList["BIST"] then
         SLASH_BIST1 = "/bist"
         SlashCmdList["BIST"] = function() BIStAddon:createMainFrame() end

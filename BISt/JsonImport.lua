@@ -1,7 +1,7 @@
 local addon = BIStAddon
 local fields = {format=true, class=true, spec=true, phase=true, checked=true, wh=true, wowtbc=true, whbudget=true, wowtbcbudget=true}
 
--- BISt-1 is a flat JSON object. Its identifiers and compact equipment rows
+-- Each specialization is a flat JSON object. Its identifiers and encoded sets
 -- use printable ASCII and never need a JSON escape.
 local maxBytes = 2 * 1024 * 1024
 
@@ -11,7 +11,7 @@ local function readRecord(text, pos)
     pos = last + 1
     local record = {}
     while true do
-        local first, finish, key, value = text:find('^%s*"([a-z]+)"%s*:%s*"([%w :;,%-]*)"%s*', pos)
+        local first, finish, key, value = text:find('^%s*"([a-z]+)"%s*:%s*"([%w :;,=/%-]*)"%s*', pos)
         if not first or not fields[key] or record[key] then return nil end
         record[key] = value
         pos = finish + 1
@@ -20,7 +20,7 @@ local function readRecord(text, pos)
         if delimiter == "}" then break end
         if delimiter ~= "," then return nil end
     end
-    if record.format ~= "BISt-1" and record.format ~= "BISt-2" then return nil end
+    if record.format ~= "BISt-1" and record.format ~= "BISt-2" and record.format ~= "BISt-3" then return nil end
     for key in pairs(fields) do
         local required = not key:match("budget$") or record.format == "BISt-2"
         if required ~= (record[key] ~= nil) then return nil end
@@ -137,6 +137,7 @@ function addon:openJSONImport(parent)
         dialog.input = input
         dialog.status = W.text(dialog, 12, C.textSecond, "LEFT")
         dialog.status:SetPoint("TOPLEFT", 16,-185)
+        dialog.status:SetWidth(371)
         local apply = W.button(dialog,"Применить",98,24)
         apply:SetPoint("BOTTOMRIGHT",-108,10)
         apply:SetScript("OnClick", function()
@@ -157,7 +158,7 @@ function addon:openJSONImport(parent)
         dialog:SetScript("OnHide", function() input:ClearFocus() url:ClearFocus() end)
         parent:HookScript("OnHide", escape)
     end
-    dialog.url:SetText("https://raw.githubusercontent.com/WizMager/BISt/data/bist-all-v2.json")
+    dialog.url:SetText("https://raw.githubusercontent.com/WizMager/BISt/data/bist-all-v3.json")
     dialog.url:SetCursorPosition(0)
     dialog.status:SetText("")
     dialog.input:SetText("")

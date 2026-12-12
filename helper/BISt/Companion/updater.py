@@ -13,13 +13,13 @@ import tempfile
 import time
 from urllib.error import URLError
 
-from sources import download, list_targets
+from sources import download, list_targets, pack_sets
 
 
 ADDON = Path(__file__).resolve().parents[1]
 GAME = ADDON.parents[2]
 TABLES = ("BIStAuto", "BIStChecks", "BIStReceipts")
-ENTRY = re.compile(r'^(BIStAuto|BIStChecks|BIStReceipts)\["([a-zA-Z0-9 |.-]+)"\] = "([a-zA-Z0-9 |:;,.-]+)"$')
+ENTRY = re.compile(r'^(BIStAuto|BIStChecks|BIStReceipts)\["([a-zA-Z0-9 |.-]+)"\] = "([a-zA-Z0-9 |:;,./=-]+)"$')
 LOGGER = logging.getLogger("BISt")
 
 
@@ -80,7 +80,7 @@ def fetch_result(source, cls, spec, fetch=download):
     try:
         rows = fetch(source, cls, spec)
         stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
-        return "ok", {phase: stamp + "|" + value for phase, value in rows.items()}
+        return "ok", stamp + "|" + pack_sets(rows)
     except (OSError, URLError, HTTPException) as exc:
         LOGGER.warning("%s %s %s: %s", source, cls, spec, exc)
         return "network", ""
@@ -99,13 +99,15 @@ def update_once(addon, fetch=fetch_result):
     with ThreadPoolExecutor(max_workers=4) as pool:
         jobs = {pool.submit(fetch, *target): target for target in targets}
         for job in as_completed(jobs):
-            status, variants = job.result()
-            for phase in ("P1", "Budget"):
-                key = "|".join((*jobs[job], phase))
-                store["BIStChecks"][key] = status
-                if status == "ok":
-                    store["BIStAuto"][key] = variants[phase]
+            status, snapshot = job.result()
+            target = "|".join(jobs[job]) + "|"
+            key = target + "Sets"
+            store["BIStChecks"][key] = status
             if status == "ok":
+                store["BIStAuto"][key] = snapshot
+                for legacy in ("P1", "Budget"):
+                    store["BIStAuto"].pop(target + legacy, None)
+                    store["BIStChecks"].pop(target + legacy, None)
                 count += 1
     store["BIStReceipts"] = {token: f"{count} of {len(targets)}"}
     snapshot = encode_store(store)

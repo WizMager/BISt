@@ -3,7 +3,7 @@ BIStAddon = BIStAddon or {}
 local sources = { wh = "wh", wowtbc = "wowtbc" }
 BIStAddon.datasets = {}
 for key in pairs(sources) do
-    local dataset = { lists = {}, items = { P1 = {}, Budget = {} } }
+    local dataset = { lists = {}, items = { P1 = {}, Budget = {} }, catalogs = {} }
     for _, class in ipairs(BISt_classes) do
         local specs = {}
         for _, spec in ipairs(class.specs) do specs[spec] = {} end
@@ -20,11 +20,31 @@ BISt_source_to_name = {
 local icon_name = "BIStIcon"
 local icon_registered = false
 
+local legacyOptions = {
+    {value="P1", text="Pre Raid"}, {value="Budget", text="Pre Raid Budget"},
+}
+
+function BIStAddon:phaseOptions()
+    local char = self.db.char
+    local cls = BISt_classes[char.class_index] or BISt_classes[1]
+    local spec = cls.specs[char.spec_index] or cls.specs[1]
+    local key = cls.name .. "|" .. spec
+    return self.datasets[char.data_source].catalogs[key] or legacyOptions, char.data_source .. "|" .. key
+end
+
 function BIStAddon:selectDataset()
-    local dataset = self.datasets[self.db.char.data_source]
-    local phase = BISt_phases[self.db.char.phase_index or 1] or "P1"
-    BISt_bislists, BISt_items = dataset.lists, dataset.items[phase]
-    BISt_phases_string = BISt_phase_labels[phase]
+    local char = self.db.char
+    local dataset = self.datasets[char.data_source]
+    local options, key = self:phaseOptions()
+    local saved = char.setChoices[key]
+    local selected = options[1]
+    for _, opt in ipairs(options) do
+        if opt.value == saved then selected = opt break end
+        if not saved and char.phase_index == 2 and (opt.group or opt.value) == "Budget" then selected = opt end
+    end
+    self.selectedSet = selected.value
+    BISt_bislists, BISt_items = dataset.lists, dataset.items[selected.group or selected.value]
+    BISt_phases_string = selected.text
 end
 
 function BIStAddon:changeDataSource(data_source)

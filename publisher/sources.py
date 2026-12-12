@@ -1,4 +1,5 @@
 """Read Forever gear recommendations. Only numeric IDs and known slot names leave this module."""
+import html
 import json
 import re
 import urllib.request
@@ -52,15 +53,15 @@ def source_url(source, cls, spec):
     return f"https://www.wowhead.com/forever/guide/classes/{cls.lower()}/{slug}/{guide}"
 
 
-def tbc_rows(raw, cls, spec, phase):
-    context = json.loads(raw)["result"]["pageContext"]
-    if context["spec"] != f"{spec_slug(spec)}-{cls.lower()}":
-        raise ValueError("Wrong specialization")
-    lists = context["bisList"]
-    preset = lists[phase]
+def tbc_rows(preset, cls):
     gear, enhancements = {}, {}
-    for label, rows in preset["gear"].items():
+    slots = dict(preset["gear"])
+    if preset.get("offHandOptions"):
+        slots.setdefault("off hand", preset["offHandOptions"])
+    for label, rows in slots.items():
         slot = SLOTS[label.lower()]
+        if slot == "Ranged" and cls in ("Druid", "Paladin", "Shaman"):
+            slot = "Relic"
         gear[slot] = [row["id"] for row in rows]
         enchant = preset.get("enchants", {}).get(label)
         if enchant and enchant.get("id"):
@@ -94,7 +95,7 @@ def wowhead_body(raw, cls, spec):
     return guide_markup(page)
 
 
-def wowhead_rows(body):
+def wowhead_rows(body, include_overview=True):
     ranks, overview, enhancements = {}, {}, {}
     section = None
     # Keep headings and tables in document order. The first complete outfit is
@@ -120,7 +121,7 @@ def wowhead_rows(body):
             for row in rows[1:]:
                 if len(row) >= 2:
                     target.extend(ids(row[1]))
-        elif header[:2] == ["slot", "name"] and not overview:
+        elif header[:2] == ["slot", "name"] and include_overview and not overview:
             for row in rows[1:]:
                 if len(row) >= 2 and row[0].lower() in SLOTS and ids(row[1]):
                     overview[SLOTS[row[0].lower()]] = ids(row[1])
@@ -170,7 +171,7 @@ def planner_rows(build, cls):
         raise ValueError("Unknown Forever gear planner version")
     number()  # body type
     if number() != 60:
-        raise ValueError("Expected a level-60 pre-raid set")
+        raise ValueError("Expected a level-60 Forever set")
     for _ in range(3):
         ranks = number()
         for _ in range((ranks + 6) // 7):
@@ -198,27 +199,112 @@ def planner_rows(build, cls):
     return gear, enhancements
 
 
-def named_planners(body, name_pattern):
-    # Authors may nest Gear/Enchants tabs inside the named set tab.
-    stack = []
-    matches = []
-    tokens = r'\[tab\s+name=(?:"([^"]+)"|([^\s\]]+))[^\]]*\]|\[/tab\]|\[gear-planner=[^/\]]+/[^/\]]+/([A-Za-z0-9_-]+)[^\]]*\]'
-    for token in re.finditer(tokens, body, re.I):
-        if token[1] or token[2]:
-            stack.append(token[1] or token[2])
-        elif token[3]:
-            if any(re.search(name_pattern, name, re.I) for name in stack):
-                matches.append(token[3])
-        elif stack:
-            stack.pop()
-    return matches
+def guide_tabs(body):
+    """Keep each author's tab and its owning group, including nested Gear/Enchants."""
+    token = r'\[(tabs?|/tabs?)\b([^\]]*)\]'
+    groups, stack, tabs = [[]], [], []
+    for m in re.finditer(token, body, re.I):
+        tag = m[1].lower()
+        if tag == "tabs":
+            groups.append([])
+            stack.append(groups[-1])
+        elif tag == "/tabs":
+            if stack:
+                group = stack.pop()
+                if group and group[-1]["end"] is None:
+                    group[-1]["end"] = m.start()
+        else:
+            group = stack[-1] if stack else groups[0]
+            if group and group[-1]["end"] is None:
+                group[-1]["end"] = m.start()
+            if tag == "tab":
+                name = re.search(r"""\bname\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s\]]+))""", m[2], re.I)
+                if name:
+                    tab = dict(name=html.unescape(next(s for s in name.groups() if s)), start=m.end(), end=None)
+                    group.append(tab)
+                    tabs.append(tab)
+    return groups, tabs
 
 
-def payload(gear, enh):
+def wowhead_sets(body, cls):
+    groups, tabs = guide_tabs(body)
+    planner = re.compile(r"\[gear-planner=[^/\]]+/[^/\]]+/([A-Za-z0-9_-]+)", re.I)
+    sets = {}
+    gear_groups = []
+    for group in groups:
+        found = False
+        for tab in group:
+            name = tab["name"]
+            if name.lower() in ("gear", "enchants", "equipment", "talents"):
+                continue
+            section = body[tab["start"]:tab["end"]]
+            # Nested tabs with their own named sets are handled individually.
+            builds = [m[1] for m in planner.finditer(section)
+                      if not any(t["start"] > tab["start"] and t["start"] <= tab["start"] + m.start()
+                                 < (t["end"] or len(body)) and t["name"].lower() not in ("gear", "equipment")
+                                 for t in tabs)]
+            if not builds and planner.search(section):
+                continue
+            gear, ench = wowhead_rows(section)
+            for build in builds:
+                outfit, effects = planner_rows(build, cls)
+                for slot, items in outfit.items():
+                    gear[slot] = list(dict.fromkeys(items + gear.get(slot, [])))
+                for slot, values in effects.items():
+                    if not ench.get(slot):
+                        ench[slot] = values
+            # A table of ranked options for a single slot is not an outfit tab.
+            if not builds and not set(ORDER[:10]).issubset(gear):
+                continue
+            sets[name] = (gear, ench)
+            found = True
+        if found:
+            gear_groups.append(group)
+    if not sets:
+        gear, ench = wowhead_rows(body)
+        featured = planner.search(body)
+        if featured:
+            outfit, effects = planner_rows(featured[1], cls)
+            for slot, items in outfit.items():
+                gear[slot] = items + gear.get(slot, [])
+            for slot, values in effects.items():
+                ench.setdefault(slot, values)
+        return {"BiS": payload(gear, ench)}
+    # Detailed, guide-wide rankings belong to the closest featured outfit.
+    # Only append a slot's alternatives when its first recommendation agrees.
+    outside = []
+    pos = 0
+    for tab in sorted((tab for group in gear_groups for tab in group), key=lambda t: t["start"]):
+        if tab["start"] >= pos:
+            outside.append(body[pos:tab["start"]])
+        pos = max(pos, tab["end"] or len(body))
+    outside.append(body[pos:])
+    ranked, _ = wowhead_rows("\n".join(outside), include_overview=False)
+
+    def matches(gear, slot):
+        family = re.sub(r" [12]$", "", slot)
+        options = ranked.get(family, [])
+        return options if options and options[0] in gear[slot] else []
+    best = max(sets, key=lambda n: sum(bool(matches(sets[n][0], s)) for s in sets[n][0]))
+    gear = sets[best][0]
+    for slot in gear:
+        gear[slot].extend(matches(gear, slot))
+    result = {}
+    for group in gear_groups:
+        for tab in group:
+            name = tab["name"]
+            if name in sets:
+                result[name] = payload(*sets[name])
+            elif name.lower() not in ("gear", "enchants", "talents", "equipment"):
+                result[name] = "unavailable"
+    return result
+
+
+def payload(gear, enh, partial=False):
     required = set(ORDER[:10])
-    if not required.issubset(gear) or not any(k.startswith("Weapon") for k in gear):
+    if not gear or (not partial and (not required.issubset(gear) or not any(k.startswith("Weapon") for k in gear))):
         raise ValueError("Incomplete equipment table")
-    if not any(k.startswith("Finger") for k in gear) or not any(k.startswith("Trinket") for k in gear):
+    if not partial and (not any(k.startswith("Finger") for k in gear) or not any(k.startswith("Trinket") for k in gear)):
         raise ValueError("Missing jewelry")
     rows = []
     for slot in ORDER:
@@ -235,34 +321,50 @@ def payload(gear, enh):
 
 
 def list_variants(raw, source, cls, spec):
-    if source == "wowtbc":
-        return {key: payload(*tbc_rows(raw, cls, spec, phase)) for key, phase in
-                (("P1", "pre-raid"), ("Budget", "pre-raid-realistic"))}
-    body = wowhead_body(raw, cls, spec)
-    gear, enchants = wowhead_rows(body)
-    # Feral's guide explicitly contrasts Recommended (no Tier 0.5 or long rep grinds)
-    # with True BiS. Warlock guides put Realistic before Technical in their overview.
-    feral = (cls, spec) == ("Druid", "Feral DPS")
-    main_name = r"^true bis$" if feral else r"technical bis"
-    preferred = {}
-    for build in named_planners(body, main_name):
-        outfit, _ = planner_rows(build, cls)
-        for slot, items in outfit.items():
-            preferred.setdefault(slot, []).extend(items)
-    for slot, items in preferred.items():
-        gear[slot] = items + gear.get(slot, [])
-    regular = payload(gear, enchants)
-    budget, budget_enchants = {}, {}
-    budget_names = r"budget|low effort|more approachable|realistic"
-    if feral:
-        budget_names += r"|^recommended bis$"
-    for build in named_planners(body, budget_names):
-        outfit, effects = planner_rows(build, cls)
-        for slot, items in outfit.items():
-            budget.setdefault(slot, []).extend(items)
-        for slot, entries in effects.items():
-            budget_enchants.setdefault(slot, []).extend(e for e in entries if e not in budget_enchants.get(slot, []))
-    return {"P1": regular, "Budget": payload(budget, budget_enchants) if budget else "unavailable"}
+    if source == "wh":
+        return wowhead_sets(wowhead_body(raw, cls, spec), cls)
+    context = json.loads(raw)["result"]["pageContext"]
+    if context["spec"] != f"{spec_slug(spec)}-{cls.lower()}":
+        raise ValueError("Wrong specialization")
+    data = context["bisList"]
+    result = {}
+    presets = [(k, v) for k, v in data.items() if isinstance(v, dict) and "gear" in v]
+    # The website places raid tiers before the pre-raid preset and its filter.
+    for key, preset in sorted(presets, key=lambda kv: kv[0].startswith("pre-raid")):
+        name = preset.get("label") or preset.get("name") or preset.get("title")
+        if not name:
+            name = "Pre Raid (Realistic)" if key == "pre-raid-realistic" else key.replace("-", " ").title()
+        result[name] = payload(*tbc_rows(preset, cls))
+    for level, slots in sorted(data.get("caps", {}).items(), key=lambda kv: int(kv[0]), reverse=True):
+        if int(level) >= 60:  # level cap is represented by the endgame presets
+            continue
+        gear = {}
+        for label, items in slots.items():
+            label = {"two-hand":"2h weapons", "main-hand":"main hand", "off-hand":"off hand"}.get(label, label)
+            slot = SLOTS[label.lower()]
+            if slot == "Ranged" and cls in ("Druid", "Paladin", "Shaman"):
+                slot = "Relic"
+            if items:
+                gear[slot] = items
+        result[f"Level {level}"] = payload(gear, {}, partial=True)
+    return result
+
+
+def pack_sets(sets):
+    if not sets or len(sets) > 100:
+        raise ValueError("Invalid equipment set count")
+    entries = []
+    for name, rows in sets.items():
+        encoded = name.encode("utf-8")
+        if not 0 < len(encoded) <= 160 or re.search(r"[|\x00-\x1f\x7f]", name):
+            raise ValueError("Invalid equipment set name")
+        if not re.fullmatch(r"[a-zA-Z0-9 :;,]+", rows) or len(rows) + 35 > 32000:
+            raise ValueError("Invalid equipment set rows")
+        entries.append(encoded.hex() + "=" + rows)
+    packed = "/".join(entries)
+    if len(packed) + 35 > 512 * 1024:
+        raise ValueError("Equipment catalog exceeds the in-game limit")
+    return packed
 
 
 def download(source, cls, spec):
