@@ -430,55 +430,52 @@ function W.radio(parent, label)
 end
 
 -- ----------------------------------------------------------------------- --
--- Scroll area: returns scrollframe with .content child; auto mouse wheel.
+-- Keep rows in the normal frame hierarchy. Clip to the visible area and
+-- move the content by one vertical offset, including during window resizes.
 -- ----------------------------------------------------------------------- --
 
 function W.scroll(parent)
-    local sf = CreateFrame("ScrollFrame", nil, parent)
-    local content = CreateFrame("Frame", nil, sf)
-    content:SetSize(1, 1)
-    sf:SetScrollChild(content)
-    sf.content = content
+    local view = CreateFrame("Frame", nil, parent)
+    view:SetClipsChildren(true)
+    local content = CreateFrame("Frame", nil, view)
+    content:SetHeight(1)
+    view.content = content
 
-    local thumb = CreateFrame("Frame", nil, sf)
+    local thumb = CreateFrame("Frame", nil, view)
     thumb:SetWidth(4)
     W.bg(thumb, C.border)
     thumb:Hide()
-    sf.thumb = thumb
+    local offset = 0
 
-    local function update()
-        local h = sf:GetHeight()
-        local ch = content:GetHeight()
-        -- Clamp any leftover scroll offset (e.g. after the window is enlarged).
-        local maxScrollNow = math.max(ch - h, 0)
-        if sf:GetVerticalScroll() > maxScrollNow then sf:SetVerticalScroll(maxScrollNow) end
-        if ch <= h or h <= 0 then thumb:Hide(); return end
-        local cur = sf:GetVerticalScroll()
-        local ratio = h / ch
-        thumb:SetHeight(math.max(h * ratio, 20))
+    local function layout()
+        local h = view:GetHeight()
+        local full = content:GetHeight()
+        local limit = math.max(0, full - h)
+        offset = math.max(0, math.min(offset, limit))
+        content:ClearAllPoints()
+        content:SetPoint("TOPLEFT", view, "TOPLEFT", 0, offset)
+        content:SetPoint("TOPRIGHT", view, "TOPRIGHT", 0, offset)
+        if limit == 0 or h <= 0 then thumb:Hide() return end
+        local size = math.max(20, h * h / full)
+        thumb:SetHeight(size)
         thumb:ClearAllPoints()
-        local track = h - thumb:GetHeight()
-        local maxScroll = ch - h
-        local y = (maxScroll > 0) and (cur / maxScroll) * track or 0
-        thumb:SetPoint("TOPRIGHT", sf, "TOPRIGHT", 0, -y)
+        thumb:SetPoint("TOPRIGHT", view, "TOPRIGHT", 0, -(h - size) * offset / limit)
         thumb:Show()
     end
-    sf.updateThumb = update
 
-    sf:EnableMouseWheel(true)
-    sf:SetScript("OnMouseWheel", function(self, delta)
-        local h = self:GetHeight()
-        local ch = content:GetHeight()
-        local maxScroll = math.max(ch - h, 0)
-        local new = self:GetVerticalScroll() - delta * 40
-        if new < 0 then new = 0 elseif new > maxScroll then new = maxScroll end
-        self:SetVerticalScroll(new)
-        update()
+    function view:SetListHeight(height, reset)
+        if reset then offset = 0 end
+        content:SetHeight(math.max(height, 1))
+        layout()
+    end
+
+    view:EnableMouseWheel(true)
+    view:SetScript("OnMouseWheel", function(_, delta)
+        offset = offset - delta * 40
+        layout()
     end)
-    content:SetScript("OnSizeChanged", update)
-    sf:SetScript("OnSizeChanged", function(self)
-        content:SetWidth(self:GetWidth())
-        update()
-    end)
-    return sf
+    view:SetScript("OnSizeChanged", layout)
+    view:SetScript("OnShow", layout)
+    layout()
+    return view
 end

@@ -9,6 +9,7 @@ local scroll, content
 local statusText
 local emptyText
 local drawGeneration = 0
+local displayedSet
 
 local class_index, spec_index
 
@@ -228,6 +229,23 @@ local function currentNames()
     return cl.name, sp, BIStAddon.selectedSet
 end
 
+local reportedGeneration
+local function reportDrawError(err)
+    if reportedGeneration == drawGeneration then return end
+    reportedGeneration = drawGeneration
+    geterrorhandler()(err)
+end
+
+-- Some item and enchant IDs may not be available on this client build.
+-- Let the other cells render even if the client's loader rejects one ID.
+local function loadIcon(fill, button, id, checked)
+    local ok, err = pcall(fill, button, id, checked)
+    if not ok then
+        button.tex:SetTexture(134400)
+        reportDrawError(err)
+    end
+end
+
 local function drawItems(slot, top, row)
     local buttons = {}
     local visible = math.min(6, #slot)
@@ -241,7 +259,7 @@ local function drawItems(slot, top, row)
         for i, btn in ipairs(buttons) do
             local id = slot[offset + i]
             if isHorde and BISt_horde_to_ali then id = BISt_horde_to_ali[id] or id end
-            fillItemButton(btn, id, BISt_char_equipment[id] ~= nil)
+            loadIcon(fillItemButton, btn, id, BISt_char_equipment[id] ~= nil)
         end
     end
     render(0)
@@ -279,13 +297,19 @@ local function drawItems(slot, top, row)
     slider:Show()
 end
 
-local function drawSpecData()
+local function rowHeight(slot)
+    if not slot[1] or slot[1] == -1 then return 0 end
+    return ROW_H + (#slot > 6 and 17 or 0)
+end
+
+local function renderSpecData()
     if not content then return end
     drawGeneration = drawGeneration + 1
     resetPools()
     local class_name, spec_name, phase_name = currentNames()
     if not class_name or not spec_name or not phase_name then
-        content:SetHeight(1); if scroll then scroll.updateThumb() end; return
+        scroll:SetListHeight(1, true)
+        return
     end
     local source = BIStAddon.db.char.data_source
     local catalog = BIStAddon.datasets[source].catalogs[class_name .. "|" .. spec_name]
@@ -294,10 +318,10 @@ local function drawSpecData()
     local header = BISt_source_to_name[source]
     local checked = stamp and L.Checked:format(stamp) or L.NoData
     statusText:SetText(header .. "   /   " .. checked)
-    local slots = BISt_bislists[class_name]
-        and BISt_bislists[class_name][spec_name]
-        and BISt_bislists[class_name][spec_name][phase_name]
-    if not slots then
+    local classes = BIStAddon.datasets[source].lists
+    local sets = classes[class_name] and classes[class_name][spec_name]
+    local slots = sets and sets[phase_name]
+    if not slots or #slots == 0 then
         if catalog then
             emptyText:SetText(L.Empty)
         elseif phase_name == "Budget" and stamp then
@@ -306,27 +330,32 @@ local function drawSpecData()
             emptyText:SetText(L.Load)
         end
         emptyText:Show()
-        content:SetHeight(1)
-        scroll.updateThumb()
+        scroll:SetListHeight(1, true)
         return
     end
     emptyText:Hide()
 
+    local total = 0
+    for _, slot in ipairs(slots) do
+        total = total + rowHeight(slot)
+    end
+    scroll:SetListHeight(total, displayedSet ~= slots)
+    displayedSet = slots
     local row, height = 0, 0
     for _, slot in ipairs(slots) do
-        if slot[1] and slot[1] ~= -1 then
+        local h = rowHeight(slot)
+        if h > 0 then
             local top = -height
-            local rowHeight = ROW_H + (#slot > 6 and 17 or 0)
             if row % 2 == 1 then
                 local z = getZebra()
                 z:ClearAllPoints()
                 z:SetPoint("TOPLEFT", content, "TOPLEFT", 0, top)
                 z:SetPoint("TOPRIGHT", content, "TOPRIGHT", 0, top)
-                z:SetHeight(rowHeight)
+                z:SetHeight(h)
             end
+            drawItems(slot, top, row)
             local lbl = getLabel()
-            lbl:SetWidth(ENH_X - PAD - 4)
-            lbl:SetText(L[slot.slot_name])
+            lbl:SetText(L[slot.slot_name] or slot.slot_name)
             lbl:ClearAllPoints()
             lbl:SetPoint("LEFT", content, "TOPLEFT", PAD, top - ROW_H / 2)
             lbl:SetJustifyH("LEFT")
@@ -337,18 +366,20 @@ local function drawSpecData()
                     local eb = getEnhIcon()
                     eb:ClearAllPoints()
                     eb:SetPoint("TOPLEFT", content, "TOPLEFT", ex, top - (ROW_H - 16) / 2)
-                    if enh.type == "item" then fillEnhItem(eb, enh.id) else fillEnhSpell(eb, enh.id) end
+                    loadIcon(enh.type == "item" and fillEnhItem or fillEnhSpell, eb, enh.id)
                     ex = ex + 20
                 end
             end
 
-            drawItems(slot, top, row)
-            height = height + rowHeight
+            height = height + h
             row = row + 1
         end
     end
-    content:SetHeight(math.max(height, 1))
-    if scroll then scroll.updateThumb() end
+end
+
+local function drawSpecData()
+    local ok, err = pcall(renderSpecData)
+    if not ok then reportDrawError(err) end
 end
 
 -- options -------------------------------------------------------------------
@@ -601,20 +632,17 @@ local function buildWindow()
     grip:SetScript("OnEnter", function() gripTex:SetVertexColor(0.70, 0.70, 0.74, 1) end)
     grip:SetScript("OnLeave", function() gripTex:SetVertexColor(C.textMuted[1], C.textMuted[2], C.textMuted[3], 1) end)
     grip:SetScript("OnMouseDown", function() anchorTopLeft(); f:StartSizing("BOTTOM") end)
-    grip:SetScript("OnMouseUp", function() f:StopMovingOrSizing(); saveWindow(); if scroll then scroll.updateThumb() end end)
+    grip:SetScript("OnMouseUp", function() f:StopMovingOrSizing(); saveWindow() end)
 
     -- scroll
     scroll = W.scroll(f)
-    scroll:SetPoint("TOPLEFT", gh, "BOTTOMLEFT", 0, -2)
-    scroll:SetPoint("BOTTOMRIGHT", footer, "TOPRIGHT", -4, 2)
+    scroll:SetPoint("TOPLEFT", f, "TOPLEFT", 2, -124)
+    scroll:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -6, 58)
     content = scroll.content
     emptyText = W.text(scroll, 14, C.textSecond, "CENTER")
     emptyText:SetPoint("CENTER", scroll, "CENTER")
     emptyText:SetWidth(WIDTH - 48)
     emptyText:Hide()
-    content:SetWidth(WIDTH - 6)
-
-    f:HookScript("OnSizeChanged", function() if scroll then scroll.updateThumb() end end)
 end
 
 function BIStAddon:reloadData()
@@ -638,8 +666,8 @@ function BIStAddon:createMainFrame()
         return
     end
     if not main_frame then buildWindow() end
-    self:reloadData()
     main_frame:Show()
+    self:reloadData()
 end
 
 function BIStAddon:closeMainFrame()

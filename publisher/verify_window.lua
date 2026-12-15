@@ -1,0 +1,123 @@
+-- Run from the repository root with Lua 5.1. Simulate the WoW frame API
+-- to check row creation, delayed item loads, resizing and wheel movement.
+local frames, pending, view = {}, {}, nil
+local Frame = {}
+local function noop() end
+for method in ([[
+    SetAllPoints SetFrameStrata EnableMouse SetAlpha SetClampedToScreen
+    SetParent SetScale ClearAllPoints SetTexCoord SetVertexColor SetTextColor
+    SetColorTexture SetJustifyH SetBackdrop SetBackdropColor SetBackdropBorderColor
+    SetFromAlpha SetToAlpha SetDuration SetSmoothing Stop Play Enable Disable
+    RegisterEvent SetToplevel SetMovable SetResizable SetResizeBounds
+    AddMaskTexture RemoveMaskTexture EnableMouseWheel SetOrientation
+    SetThumbTexture SetValueStep SetMinMaxValues SetValue SetObeyStepOnDrag
+    StopMovingOrSizing
+]]):gmatch("%S+") do Frame[method] = noop end
+function CreateFrame(kind)
+    local f = setmetatable({kind=kind, scripts={}, shown=true, points={}}, {__index=Frame})
+    frames[#frames+1] = f
+    return f
+end
+function Frame:SetScript(key, fn) self.scripts[key] = fn end
+function Frame:HookScript(key, fn)
+    local prev = self.scripts[key]
+    self.scripts[key] = function(...)
+        if prev then prev(...) end
+        fn(...)
+    end
+end
+function Frame:fire(key, ...) if self.scripts[key] then self.scripts[key](self, ...) end end
+function Frame:SetClipsChildren(clip) if clip then view = self end end
+function Frame:SetPoint(key, parent, edge, x, y) self.points[key] = {x=x, y=y} end
+function Frame:SetFont(path, size, flags) assert(path and size and flags == "") end
+function Frame:SetText(text) self.text = assert(text) end
+function Frame:SetTexture(value) self.texture = value end
+function Frame:IsShown() return self.shown end
+function Frame:Hide() self.shown = false self:fire("OnHide") end
+function Frame:Show() self.shown = true self:fire("OnShow") end
+function Frame:GetFrameLevel() return 1 end
+function Frame:SetFrameLevel() end
+function Frame:SetWidth(w) self.w = w end
+function Frame:SetHeight(h) self.h = h end
+function Frame:SetSize(w, h) self.w, self.h = w, h end
+function Frame:GetWidth() return self.w or 440 end
+function Frame:GetHeight() return self.h or 400 end
+function Frame:CreateFontString() return CreateFrame("text") end
+function Frame:CreateTexture() return CreateFrame("texture") end
+function Frame:CreateMaskTexture() return CreateFrame("mask") end
+function Frame:CreateAnimationGroup() return CreateFrame("group") end
+Frame.CreateAnimation = Frame.CreateAnimationGroup
+
+UIParent, SlashCmdList, UISpecialFrames = CreateFrame("Frame"), {}, {}
+tinsert = table.insert
+function GetLocale() return "ruRU" end
+function UnitFactionGroup() return "Alliance" end
+function geterrorhandler() return error end
+Item, Spell = {}, {}
+function Item:CreateFromItemID(id)
+    return {
+        GetItemID = function() return id end,
+        ContinueOnItemLoad = function(_, cb) pending[#pending+1] = cb end,
+        GetItemLink = function() return "item:" .. id end,
+        GetItemIcon = function() return id end,
+    }
+end
+function Spell:CreateFromSpellID(id)
+    return {GetSpellID=function() return id end, ContinueOnSpellLoad=function(_, cb) cb() end}
+end
+
+dofile("BISt/BISt_classes.lua")
+for line in io.lines("BISt/BISt.toc") do
+    local code = line:match("^Locales\\(%a+)%.lua")
+    if code then dofile("BISt/Locales/" .. code .. ".lua") end
+end
+for _,file in ipairs({"Localization","Themes","Widgets","Db","Config","LiveLists","Bislist"}) do
+    dofile("BISt/" .. file .. ".lua")
+end
+local addon = BIStAddon
+addon.playerClassName, addon.playerSpecs = "Mage", {Arcane=true}
+function addon:refreshVisibleTooltip() end
+BISt_char_equipment, BIStDB = {}, {}
+BIStCharDB = {class_index=3, spec_index=1, data_source="wowtbc", setChoices={["wowtbc|Mage|Arcane"]="T1"}}
+local rows = {}
+for i,slot in ipairs({"Head","Neck","Shoulder","Back","Chest","Wrist","Hands","Waist",
+    "Legs","Feet","Finger","Trinket","Weapon","Off hand","Ranged"}) do
+    local ids = {}
+    for j=1,10 do ids[j] = i * 100 + j end
+    rows[i] = slot .. ":" .. table.concat(ids, ",") .. ":"
+end
+BIStGuildLists = {["wowtbc|Mage|Arcane|Sets"]="2026-12-15 07:54 UTC|5431=" .. table.concat(rows,";")}
+addon:initDb()
+addon:initConfig()
+addon:initBislists()
+addon:loadFreshLists()
+addon:createMainFrame()
+local function checkGrid()
+    for i=#pending,1,-1 do pending[i]() end
+    pending = {}
+    local n = 0
+    for _,button in ipairs(frames) do
+        if button.shown and button.itemID then
+            assert(button.tex.texture == button.itemID)
+            n = n + 1
+        end
+    end
+    assert(n == 90 and view.content:GetHeight() == 945)
+end
+checkGrid()
+for _,option in ipairs(addon:languageOptions()) do addon:setLanguage(option.value) end
+checkGrid()
+local function offset() return view.content.points.TOPLEFT.y end
+assert(offset() == 0)
+view:fire("OnMouseWheel", -1)
+assert(offset() == 40)
+view:fire("OnMouseWheel", -100)
+assert(offset() == 545)
+view:SetHeight(700)
+view:fire("OnSizeChanged")
+assert(offset() == 245)
+addon:changeDataSource("wh")
+addon:changeDataSource("wowtbc")
+assert(offset() == 0)
+checkGrid()
+print("Verified T1 grid, locale switching, scroll bounds and delayed icons")
