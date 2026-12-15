@@ -2,9 +2,19 @@
 ## Title: BISt
 ## IconTexture: Interface\AddOns\BISt\icons\gnome.tga
 ## Notes: Forever BiS lists and item tooltips with updates for all specs.
+## Notes-deDE: BiS-Listen und Gegenstandstooltips für alle Spezialisierungen in WoW Forever.
+## Notes-esES: Listas BiS y descripciones de objetos para todas las especializaciones de WoW Forever.
+## Notes-esMX: Listas BiS y descripciones de objetos para todas las especializaciones de WoW Forever.
+## Notes-frFR: Listes BiS et infobulles pour toutes les spécialisations de WoW Forever.
+## Notes-itIT: Liste BiS e suggerimenti per tutte le specializzazioni di WoW Forever.
+## Notes-koKR: WoW Forever의 모든 전문화를 위한 BiS 목록과 아이템 툴팁입니다.
+## Notes-ptBR: Listas BiS e dicas de tela de itens para todas as especializações do WoW Forever.
+## Notes-ruRU: Списки BiS и подсказки предметов для всех специализаций WoW Forever.
+## Notes-zhCN: WoW Forever 全专精 BiS 清单和物品提示。
+## Notes-zhTW: WoW Forever 全專精 BiS 清單和物品提示。
 ## Author: Hellixoid
 ## Author: Dweem
-## Version: 2.2.1
+## Version: 2.3.0
 ## SavedVariables: BIStDB
 ## SavedVariablesPerCharacter: BIStCharDB
 ## Category: Equipment
@@ -30,6 +40,18 @@ BISt_classes.lua
 BISt_horde_to_ali.lua
 
 # Addon.
+Locales\enUS.lua
+Locales\deDE.lua
+Locales\esES.lua
+Locales\esMX.lua
+Locales\frFR.lua
+Locales\itIT.lua
+Locales\ptBR.lua
+Locales\ruRU.lua
+Locales\koKR.lua
+Locales\zhCN.lua
+Locales\zhTW.lua
+Localization.lua
 Themes.lua
 Widgets.lua
 Db.lua

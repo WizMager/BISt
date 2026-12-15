@@ -1,4 +1,5 @@
 local addon = BIStAddon
+local L = addon.L
 local fields = {format=true, class=true, spec=true, phase=true, checked=true, wh=true, wowtbc=true, whbudget=true, wowtbcbudget=true}
 
 -- Each specialization is a flat JSON object. Its identifiers and encoded sets
@@ -29,25 +30,25 @@ local function readRecord(text, pos)
 end
 
 function addon:importJSON(text, checkpoint)
-    if type(text) ~= "string" or #text > maxBytes then return false, "Файл слишком большой." end
+    if type(text) ~= "string" or #text > maxBytes then return false, L.TooBig end
     text = text:gsub("^\239\187\191", "")
     local start = text:find("%S")
     if start and text:sub(start, start + 7) == "!BISt:3!" then
         text = self.inflateImport(text:sub(start + 8), maxBytes, checkpoint)
-        if not text then return false, "Строка повреждена. Скопируй её целиком." end
+        if not text then return false, L.Damaged end
     elseif not start or not text:find("^[%[{]", start) then
-        return false, "Вставь строку !BISt:3! или JSON из BISt."
+        return false, L.Expected
     end
-    if checkpoint then checkpoint("Чтение списков...") end
+    if checkpoint then checkpoint(L.Reading) end
     local pos = text:find("%S") or 1
     local full = text:sub(pos,pos) == "["
     if full then pos = pos + 1 end
     local records = {}
     while true do
-        if #records >= 100 then return false, "Слишком много специализаций." end
+        if #records >= 100 then return false, L.TooMany end
         if checkpoint then checkpoint() end
         local record, nextPos = readRecord(text, pos)
-        if not record then return false, "Вставь JSON-файл BISt целиком." end
+        if not record then return false, L.Incomplete end
         records[#records+1] = record
         local _, last = text:find("^%s*", nextPos)
         pos = last + 1
@@ -55,9 +56,9 @@ function addon:importJSON(text, checkpoint)
         local delimiter = text:sub(pos,pos)
         pos = pos + 1
         if delimiter == "]" then break end
-        if delimiter ~= "," then return false, "Некорректный общий файл." end
+        if delimiter ~= "," then return false, L.Invalid end
     end
-    if not text:find("^%s*$", pos) then return false, "Лишние данные после списка." end
+    if not text:find("^%s*$", pos) then return false, L.Extra end
     return self:applyJSONRecords(records, full, checkpoint)
 end
 
@@ -80,9 +81,9 @@ local function modal(parent, title, height)
     overlay.card = card
     local heading = W.text(card, 16, C.accent)
     heading:SetPoint("TOPLEFT", 16, -14)
-    heading:SetText(title)
+    W.bind(heading, title)
     local function close() overlay:Hide() end
-    local button = W.button(card, "Закрыть", 90, 24)
+    local button = W.button(card, "Close", 90, 24)
     button:SetPoint("BOTTOMRIGHT", -16, 12)
     button:SetScript("OnClick", close)
     parent:HookScript("OnHide", close)
@@ -94,7 +95,7 @@ local function line(card, y, value, accent)
     local text = addon.Widgets.text(card, accent and 13 or 12, accent and C.accent or C.textSecond, "LEFT")
     text:SetWidth(396)
     text:SetPoint("TOPLEFT", 16, -y)
-    text:SetText(value)
+    addon.Widgets.bind(text, value)
     return text
 end
 
@@ -123,15 +124,15 @@ end
 function addon:openUpdateHelp(parent)
     self.Widgets.closeDropdown()
     if not help then
-        help = modal(parent, "Как обновить списки?", 256)
+        help = modal(parent, "Help", 292)
         local card = help.card
-        line(card, 44, "1. Импорт в игре без перезагрузки", true)
-        line(card, 64, "Нажми «Импорт», открой ссылку в браузере и скопируй\nвсю строку (Ctrl+A, Ctrl+C). Вставь её и нажми «Применить».")
-        line(card, 105, "2. Готовый файл с GitHub", true)
-        line(card, 125, "Скопируй ссылку (Ctrl+C) и открой её в браузере.")
-        link(help, 141, fileURL)
-        line(card, 170, "Замени AutoData.lua в _forever_/Interface/AddOns/BISt.\nВведи /reload или войди в игру.")
-        local button = self.Widgets.button(card, "Перейти к импорту", 164, 24)
+        line(card, 44, "MethodOne", true)
+        line(card, 64, "HowPaste")
+        line(card, 120, "MethodTwo", true)
+        line(card, 140, "CopyLink")
+        link(help, 160, fileURL)
+        line(card, 191, "HowFile")
+        local button = self.Widgets.button(card, "OpenImport", 164, 24)
         button:SetPoint("BOTTOMLEFT", 16, 12)
         button:SetScript("OnClick", function() help:Hide() addon:openJSONImport(parent) end)
     end
@@ -143,9 +144,9 @@ end
 local function startImport()
     if not dialog.payload or dialog.job then return end
     dialog.input:ClearFocus()
-    dialog.prompt:SetText("Идёт импорт...")
+    dialog.prompt:SetText(L.Importing)
     dialog.apply:Disable()
-    dialog.status:SetText("Распаковка и проверка...")
+    dialog.status:SetText(L.Unpack)
     dialog.job = coroutine.create(function()
         return addon:importJSON(dialog.payload, coroutine.yield)
     end)
@@ -160,7 +161,7 @@ local function startImport()
                     self:Hide()
                     print("|cffc79c6eBISt|r — " .. message)
                 else
-                    self.status:SetText(resumed and message or "Ошибка импорта. Скопируй всю строку заново.")
+                    self.status:SetText(resumed and message or L.Failed)
                     self.payload = nil
                     self.input:SetFocus()
                     if not resumed then geterrorhandler()(result) end
@@ -176,13 +177,13 @@ function addon:openJSONImport(parent)
     local W, C = self.Widgets, self.Colors
     W.closeDropdown()
     if not dialog then
-        dialog = modal(parent, "Импорт списков", 248)
+        dialog = modal(parent, "Title", 270)
         local card = dialog.card
-        line(card, 42, "Скопируй ссылку (Ctrl+C) и открой её в браузере.")
-        link(dialog, 60, importURL)
-        line(card, 94, "Выдели всю строку в браузере (Ctrl+A, Ctrl+C).\nЩёлкни по полю ниже и вставь строку или JSON (Ctrl+V).")
+        line(card, 42, "CopyLink")
+        link(dialog, 63, importURL)
+        line(card, 97, "CopyData")
         local area = CreateFrame("Frame", nil, card)
-        area:SetPoint("TOPLEFT", 16, -134)
+        area:SetPoint("TOPLEFT", 16, -150)
         area:SetSize(396, 32)
         W.bg(area, C.input)
         local prompt = W.text(area, 13, C.textPrimary)
@@ -202,11 +203,11 @@ function addon:openJSONImport(parent)
         input:SetFont(W.fontPath, 12, "")
         input:SetAlpha(0)
         input:SetScript("OnEscapePressed", function() dialog:Hide() end)
-        input:SetScript("OnEditFocusGained", function() prompt:SetText("Вставь текст (Ctrl+V)") end)
-        input:SetScript("OnEditFocusLost", function() prompt:SetText("Нажми сюда для вставки") end)
+        input:SetScript("OnEditFocusGained", function() prompt:SetText(L.Paste) end)
+        input:SetScript("OnEditFocusLost", function() prompt:SetText(L.ClickPaste) end)
         dialog.input, dialog.prompt = input, prompt
-        dialog.status = line(card, 176, "")
-        local apply = W.button(card, "Применить", 108, 24)
+        dialog.status = line(card, 190, "")
+        local apply = W.button(card, "Apply", 108, 24)
         apply:SetPoint("BOTTOMRIGHT", -114, 12)
         apply:SetScript("OnClick", startImport)
         dialog.apply = apply
@@ -216,12 +217,12 @@ function addon:openJSONImport(parent)
             box:SetText("")
             dialog.payload = nil
             if size > maxBytes then
-                dialog.status:SetText("Слишком большой объём данных.")
+                dialog.status:SetText(L.TooBig)
             else
                 dialog.payload = table.concat(chars)
-                dialog.status:SetText("Текст вставлен (" .. size .. " симв.). Нажми «Применить».")
+                dialog.status:SetText(L.Received:format(size))
             end
-            prompt:SetText(dialog.payload and "Вставить другой текст (Ctrl+V)" or "Вставь текст (Ctrl+V)")
+            prompt:SetText(dialog.payload and L.Replace or L.Paste)
             apply:SetEnabled(dialog.payload ~= nil)
             chars = nil
         end

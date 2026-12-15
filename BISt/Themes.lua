@@ -14,15 +14,18 @@ local original = {
     activeText  = { 0.14, 0.11, 0.05, 1 },
 }
 
-W.themeOptions = {
-    {value="original", text="BISt (по умолчанию)"},
-    {value="black", text="Чёрная"},
-    {value="gray", text="Серая"},
-    {value="green", text="Зелёная"},
-    {value="blue", text="Синяя"},
-    {value="forever", text="WoW Forever"},
-    {value="elvui", text="ElvUI"},
-}
+function W.themeOptions()
+    local L = BIStAddon.L
+    return {
+        {value="original", text=L.Default},
+        {value="black", text=L.Black},
+        {value="gray", text=L.Gray},
+        {value="green", text=L.Green},
+        {value="blue", text=L.Blue},
+        {value="forever", text="WoW Forever"},
+        {value="elvui", text="ElvUI"},
+    }
+end
 
 local palettes = {
     black = {

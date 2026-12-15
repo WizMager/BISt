@@ -1,4 +1,5 @@
 local addon = BIStAddon
+local L = addon.L
 addon.liveDates = {}
 
 local function mergePairedSlots(slots, family)
@@ -214,22 +215,22 @@ local function prepareJSON(record, incoming, batch, checkpoint)
         end
     end
     local catalog = record.format == "BISt-3"
-    if not specIndex or record.phase ~= (catalog and "Sets" or "P1") then return false, "Неизвестная специализация или фаза." end
+    if not specIndex or record.phase ~= (catalog and "Sets" or "P1") then return false, L.Unknown end
     if not catalog then
         local target = record.class .. "|" .. record.spec
         if addon.datasets.wh.catalogs[target] or addon.datasets.wowtbc.catalogs[target] then
-            return false, "В этом файле нет вкладок. Скопируй свежую строку по ссылке выше."
+            return false, L.Old
         end
     end
     local stamp = record.checked
     local y,m,d,h,mi = stamp:match("^(%d%d%d%d)%-(%d%d)%-(%d%d) (%d%d):(%d%d) UTC$")
-    if not y then return false, "Некорректная дата списка." end
+    if not y then return false, L.BadDate end
     y,m,d,h,mi = tonumber(y),tonumber(m),tonumber(d),tonumber(h),tonumber(mi)
     local leap = y % 4 == 0 and (y % 100 ~= 0 or y % 400 == 0)
     local days = ({31,leap and 29 or 28,31,30,31,30,31,31,30,31,30,31})[m]
     if not days or d < 1 or d > days or h > 23 or mi > 59
         or stamp > date("!%Y-%m-%d %H:%M UTC", GetServerTime()+300) then
-        return false, "Некорректная дата списка."
+        return false, L.BadDate
     end
     for _, src in ipairs({"wh","wowtbc"}) do
         if checkpoint then checkpoint() end
@@ -240,12 +241,12 @@ local function prepareJSON(record, incoming, batch, checkpoint)
                 local payload = stamp .. "|" .. value
                 local newer = addon.liveDates[key] and addon.liveDates[key] > stamp
                 if not batch or newer then
-                    if not decodeSnapshot(payload, phase) then return false, "Некорректный список предметов: " .. src end
+                    if not decodeSnapshot(payload, phase) then return false, L.BadList:format(BISt_source_to_name[src]) end
                 end
                 if not newer then incoming[key] = payload end
                 if batch then
                     local chosen = newer and BIStDB.downloadedLists[key] or payload
-                    if not applySnapshot(key, chosen, batch) then return false, "Некорректный список предметов: " .. src end
+                    if not applySnapshot(key, chosen, batch) then return false, L.BadList:format(BISt_source_to_name[src]) end
                 end
             end
         end
@@ -257,7 +258,7 @@ function addon:applyJSONRecords(records, full, checkpoint)
     if full then
         local expected = 0
         for _, cls in ipairs(BISt_classes) do expected = expected + #cls.specs end
-        if #records ~= expected then return false, "В общем файле должны быть все специализации." end
+        if #records ~= expected then return false, L.AllSpecs end
     end
     -- Build all v3 indexes off-screen. Cancelling between frames discards the
     -- batch without touching live tooltips, the window or SavedVariables.
@@ -268,10 +269,10 @@ function addon:applyJSONRecords(records, full, checkpoint)
     local incoming, seen = {}, {}
     local clsIndex, specIndex
     for index, record in ipairs(records) do
-        if record.format ~= records[1].format then return false, "Разные версии формата в одном файле." end
-        if checkpoint then checkpoint("Проверка списков  " .. index .. " / " .. #records) end
+        if record.format ~= records[1].format then return false, L.Mixed end
+        if checkpoint then checkpoint(L.Checking:format(index, #records)) end
         local key = record.class .. "|" .. record.spec
-        if seen[key] then return false, "Специализация повторяется: " .. record.spec end
+        if seen[key] then return false, L.Duplicate:format(L[record.spec]) end
         seen[key] = true
         local ok, cls, spec = prepareJSON(record, incoming, batch, checkpoint)
         if not ok then return false, cls end
@@ -294,9 +295,9 @@ function addon:applyJSONRecords(records, full, checkpoint)
     end
     self:reloadData()
     self:refreshVisibleTooltip()
-    if changed == 0 then return true, "Уже установлены эти или более свежие списки." end
-    if full then return true, "Специализаций проверено: " .. #records .. ". Списков обновлено: " .. changed .. "." end
-    return true, "Импортировано: " .. records[1].class .. " / " .. records[1].spec
+    if changed == 0 then return true, L.Current end
+    if full then return true, L.Success:format(#records, changed) end
+    return true, L.Imported:format(L[records[1].class], L[records[1].spec])
 end
 
 function addon:loadFreshLists()
@@ -305,7 +306,7 @@ function addon:loadFreshLists()
     importPublished(BIStGuildLists)
     local changed = importPublished(BIStAuto)
     if changed > 0 then
-        print("|cffc79c6eBISt|r — Из AutoData.lua загружено списков: " .. changed .. ".")
+        print("|cffc79c6eBISt|r — " .. L.FileLoaded:format(changed))
     end
     self:selectDataset()
 end

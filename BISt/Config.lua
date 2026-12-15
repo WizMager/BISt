@@ -75,7 +75,10 @@ function BIStAddon:addMapIcon()
             end,
             OnTooltipShow = function(tt)
                 tt:AddLine(BIStAddon.AddonNameAndVersion)
-                tt:AddLine("|cffffff00Left click|r to open the BiS lists window")
+                tt:AddLine(BIStAddon.L.MinimapHint)
+                local name = tt.GetName and tt:GetName()
+                local line = name and _G[name .. "TextLeft" .. tt:NumLines()]
+                if line then line:SetFont(BIStAddon.Widgets.activeFont, 12, "") end
             end,
         })
         if LDBIcon then
@@ -102,7 +105,7 @@ function BIStAddon:initConfig()
     if not sources[ds] then
         ds = sources.wowtbc
         BIStAddon.db.char.data_source = ds
-        print("|cffC79C6EBISt|r — /bist открывает списки. Источник можно выбрать вверху окна.")
+        print("|cffC79C6EBISt|r — " .. self.L.Welcome)
     end
     self:selectDataset()
 end

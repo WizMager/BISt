@@ -1,3 +1,4 @@
+local L = BIStAddon.L
 -- Item tooltip enrichment. BiS data is shown in a separate box attached to the
 -- bottom of the item tooltip (like the old LibExtraTip "extra tip"), driven by
 -- the client's native tooltip system (TooltipDataProcessor on the 11.x-era
@@ -46,9 +47,9 @@ local function printSpecLine(tooltip, slot, class_name, spec_name)
     local icon = BISt_spec_icons[class_name] and BISt_spec_icons[class_name][spec_name]
     local left_text = "   "
     if icon then left_text = left_text .. "|T" .. icon .. ":14|t " end
-    left_text = left_text .. spec_name
+    left_text = left_text .. L[spec_name]
     if slot_name == "Off hand" or slot_name:match("^Weapon") or slot_name:match("^Finger %d") or slot_name:match("^Trinket %d") then
-        left_text = left_text .. " (" .. slot_name .. ")"
+        left_text = left_text .. " (" .. L[slot_name] .. ")"
     end
     if suffix and suffix ~= "" then
         left_text = left_text .. " " .. suffix
@@ -66,13 +67,13 @@ end
 
 -- Only called after hasBisToShow has found a matching class.
 local function populate(tooltip, itemId)
-    tooltip:AddDoubleLine("Spec name", BISt_phases_string or "", 1, 1, 0, 1, 1, 0)
+    tooltip:AddDoubleLine(L.Spec, BISt_phases_string or "", 1, 1, 0, 1, 1, 0)
     local previous_class
     for _, spec in ipairs(BISt_items[itemId]) do
         local class_name = spec.class_name
         if passesFilter(class_name) then
             if previous_class ~= class_name then
-                tooltip:AddLine(class_name, 1, 0.8, 0)
+                tooltip:AddLine(L[class_name], 1, 0.8, 0)
                 previous_class = class_name
             end
             for _, slot in ipairs(spec.slots) do
@@ -84,9 +85,9 @@ local function populate(tooltip, itemId)
     if BISt_char_equipment and BISt_char_equipment[itemId] ~= nil then
         tooltip:AddLine(" ", 1, 1, 0)
         if BISt_char_equipment[itemId] == 2 then
-            tooltip:AddLine("You have this item equipped", 0.074, 0.964, 0.129)
+            tooltip:AddLine(L.Equipped, 0.074, 0.964, 0.129)
         else
-            tooltip:AddLine("You have this item in your inventory", 0.074, 0.964, 0.129)
+            tooltip:AddLine(L.InBag, 0.074, 0.964, 0.129)
         end
     end
 end
@@ -137,6 +138,11 @@ local function showExtra(host, itemId)
         et:ClearLines()
         if minW and minW > 0 then et:SetMinimumWidth(minW) end
         populate(et, itemId)
+        -- Only touch BISt's own font strings, never the game's item text.
+        for i = 1, et:NumLines() do
+            local line = _G["BIStExtraTipTextLeft" .. i]
+            if line then line:SetFont(BIStAddon.Widgets.activeFont, 12, "") end
+        end
         et:ClearAllPoints()
         et:SetPoint("TOPLEFT", host, "BOTTOMLEFT", 0, -3)
         et:Show()

@@ -8,9 +8,43 @@ W.art = "Interface\\AddOns\\BISt\\icons\\"
 W.addonIcon = W.art .. "gnome.tga"
 local C = BIStAddon.Colors
 
+local sizes, labels = {}, {}
+local function fontFor(code)
+    if code == "koKR" or code == "zhCN" or code == "zhTW" then
+        return "Interface\\AddOns\\BISt\\fonts\\cjk\\" .. code .. ".ttf"
+    end
+    return W.fontPath
+end
+
+function W.bind(fs, key)
+    labels[fs] = key
+    fs:SetText(BIStAddon.L[key])
+end
+
+function W.refreshLanguage()
+    W.activeFont = fontFor(BIStAddon.locale)
+    for fs, size in pairs(sizes) do fs:SetFont(W.activeFont, size, "") end
+    for fs, key in pairs(labels) do fs:SetText(BIStAddon.L[key]) end
+end
+
+local function optionLabel(label, opt, width)
+    -- Native language names must be readable even on a different client.
+    local path = fontFor(opt.language or BIStAddon.locale)
+    local size = sizes[label]
+    label:SetFont(path, size, "")
+    label:SetText(opt.text or "")
+    if width and label.GetUnboundedStringWidth then
+        local needed = label:GetUnboundedStringWidth()
+        if needed > width then
+            label:SetFont(path, math.max(10, math.floor(size * width / needed)), "")
+        end
+    end
+end
+
 local function text(parent, size, color, justify)
     local fs = parent:CreateFontString(nil, "OVERLAY")
-    fs:SetFont(W.fontPath, size or 13, "")
+    sizes[fs] = size or 13
+    fs:SetFont(W.activeFont or W.fontPath, sizes[fs], "")
     color = color or C.textPrimary
     W.color(fs, "SetTextColor", color)
     if justify then fs:SetJustifyH(justify) end
@@ -171,7 +205,7 @@ function W.button(parent, label, width, height)
     controlHover(b)
     b.label = text(b, 13, C.textPrimary)
     b.label:SetPoint("CENTER")
-    if label then b.label:SetText(label) end
+    if label then W.bind(b.label, label) end
     return b
 end
 
@@ -259,7 +293,7 @@ local function openDropdownList(dd)
         b:SetPoint("TOPLEFT", 0, y)
         b:SetWidth(width)
         if opt.icon then b.icon:SetTexture(opt.icon); b.icon:Show() else b.icon:Hide() end
-        b.label:SetText(opt.text or "")
+        optionLabel(b.label, opt)
         local col = opt.color or C.textPrimary
         W.color(b.label, "SetTextColor", col)
         b.selected = (opt.value == dd.value)
@@ -307,7 +341,18 @@ function W.dropdown(parent, width, height)
         for _, opt in ipairs(self.options) do
             if opt.value == value then
                 if opt.icon then self.icon:SetTexture(opt.icon); self.icon:Show() else self.icon:Hide() end
-                self.label:SetText(opt.text or "")
+                local width = self:GetWidth() - (opt.icon and 57 or 34)
+                optionLabel(self.label, opt, width)
+                if opt.icon then
+                    local long = self.label.GetUnboundedStringWidth and self.label:GetUnboundedStringWidth() > width
+                    self.label:ClearAllPoints()
+                    self.label:SetPoint("LEFT", self, "LEFT", long and 9 or 32, 0)
+                    self.label:SetPoint("RIGHT", self.chev, "LEFT", -6, 0)
+                    if long then
+                        self.icon:Hide()
+                        optionLabel(self.label, opt, width + 23)
+                    end
+                end
                 local col = opt.color or C.textPrimary
                 W.color(self.label, "SetTextColor", col)
                 return
@@ -350,8 +395,8 @@ function W.checkbox(parent, label)
     cb.label = text(cb, 13, C.textPrimary)
     cb.label:SetPoint("LEFT", box, "RIGHT", 9, 0)
     cb.label:SetJustifyH("LEFT")
-    if label then cb.label:SetText(label) end
-    cb:SetWidth(240)
+    if label then W.bind(cb.label, label) end
+    cb:SetWidth(292)
     function cb:SetChecked(v) self.checked = v; if v then self.check:Show() else self.check:Hide() end end
     function cb:SetOnClick(fn) self.onClick = fn end
     cb:SetScript("OnClick", function(self)
@@ -376,7 +421,7 @@ function W.radio(parent, label)
     rb.fill:Hide()
     rb.label = text(rb, 13, C.textPrimary)
     rb.label:SetPoint("LEFT", dot, "RIGHT", 9, 0)
-    if label then rb.label:SetText(label) end
+    if label then W.bind(rb.label, label) end
     rb:SetWidth(240)
     function rb:SetSelected(v) self.selected = v; if v then self.fill:Show() else self.fill:Hide() end end
     function rb:SetOnClick(fn) self.onClick = fn end

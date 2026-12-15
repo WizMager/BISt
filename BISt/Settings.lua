@@ -25,13 +25,13 @@ local function build(mf)
     local tbot = titleBar:CreateTexture(nil, "BORDER")
     W.color(tbot, "SetColorTexture", C.border)
     tbot:SetPoint("BOTTOMLEFT"); tbot:SetPoint("BOTTOMRIGHT"); tbot:SetHeight(1)
-    local title = W.text(titleBar, 15, C.accent); title:SetPoint("LEFT", 12, 0); title:SetText("Настройки")
+    local title = W.text(titleBar, 15, C.accent); title:SetPoint("LEFT", 12, 0); W.bind(title, "Settings")
     local close = W.button(titleBar, "x", 24, 24); close:SetPoint("RIGHT", -6, 0)
     close:SetScript("OnClick", function() BIStAddon:closeSettings() end)
 
     local y = -46
     local function sectionLabel(txt)
-        local fs = W.text(card, 12, C.accent); fs:SetText(txt)
+        local fs = W.text(card, 12, C.accent); W.bind(fs, txt)
         fs:SetPoint("TOPLEFT", 14, y); y = y - 20
     end
 
@@ -48,31 +48,37 @@ local function build(mf)
         end
     end
 
-    local themeLabel = W.text(card, 13, C.textPrimary)
-    themeLabel:SetPoint("TOPLEFT", 14, y - 6)
-    themeLabel:SetText("Тема окна")
-    local theme = W.dropdown(card, 192, 28)
-    theme:SetPoint("TOPRIGHT", -14, y)
-    theme.label:ClearAllPoints()
-    theme.label:SetPoint("LEFT", 9, 0)
-    theme.label:SetPoint("RIGHT", theme.chev, "LEFT", -5, 0)
-    theme:SetOptions(W.themeOptions)
-    theme:SetOnChange(function(id) BIStAddon:setTheme(id) end)
-    y = y - 40
+    local function selector(key, onChange)
+        local label = W.text(card, 13, C.textPrimary)
+        label:SetPoint("TOPLEFT", 14, y - 6)
+        W.bind(label, key)
+        local dd = W.dropdown(card, 198, 28)
+        dd:SetPoint("TOPRIGHT", -14, y)
+        dd.label:ClearAllPoints()
+        dd.label:SetPoint("LEFT", 9, 0)
+        dd.label:SetPoint("RIGHT", dd.chev, "LEFT", -5, 0)
+        dd.menuWidth = 232
+        dd:SetOnChange(onChange)
+        y = y - 36
+        return dd
+    end
 
-    sectionLabel("Highlight in tooltips")
+    local language = selector("Language", function(id) BIStAddon:setLanguage(id) end)
+    local theme = selector("Theme", function(id) BIStAddon:setTheme(id) end)
+
+    sectionLabel("Highlight")
     local hlRadios = {}
     local hlRadio = makeRadioGroup(hlRadios, function(m) db.highlight_mode = m end)
     hlRadio("none", "None")
-    hlRadio("class", "Your class")
+    hlRadio("class", "Mine")
 
     y = y - 8
 
-    sectionLabel("Filter in tooltips")
+    sectionLabel("Filter")
     local flRadios = {}
     local flRadio = makeRadioGroup(flRadios, function(m) db.filter_mode = m end)
     flRadio("none", "None")
-    flRadio("class", "Your class")
+    flRadio("class", "Mine")
 
     y = y - 6
     local div = card:CreateTexture(nil, "ARTWORK")
@@ -88,10 +94,10 @@ local function build(mf)
         return cb
     end
 
-    local cbMinimap = makeCheck("Show minimap icon",
+    local cbMinimap = makeCheck("Minimap",
         function() return db.minimap_icon end,
         function(v) BIStAddon:setMinimapIcon(v) end)
-    local cbTooltips = makeCheck("Показывать BiS в подсказках",
+    local cbTooltips = makeCheck("ShowTips",
         function() return db.show_tooltips end,
         function(v)
             db.show_tooltips = v
@@ -101,6 +107,9 @@ local function build(mf)
     card:SetHeight(-y + 16)
 
     overlay.refresh = function()
+        language:SetOptions(BIStAddon:languageOptions())
+        language:SetValue(db.language)
+        theme:SetOptions(W.themeOptions())
         theme:SetValue(db.theme)
         for m, r in pairs(hlRadios) do r:SetSelected(m == db.highlight_mode) end
         for m, r in pairs(flRadios) do r:SetSelected(m == db.filter_mode) end

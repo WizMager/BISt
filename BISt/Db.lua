@@ -3,6 +3,7 @@ BIStAddon = BIStAddon or {}
 
 local defaults = {
     theme = "original",
+    language = "auto",
     phase_index = 1, -- previous versions saved the pre-raid/budget index
     setChoices = {},
     minimap = { hide = false },
@@ -83,4 +84,5 @@ function BIStAddon:initDb()
     applyDefaults(char, defaults)
     self.db = { char = char }
     self:setTheme(char.theme)
+    self:setLanguage(char.language)
 end

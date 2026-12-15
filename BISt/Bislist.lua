@@ -1,5 +1,6 @@
 BIStAddon = BIStAddon or {}
 local W = BIStAddon.Widgets
+local L = BIStAddon.L
 local C
 
 local main_frame
@@ -291,18 +292,18 @@ local function drawSpecData()
     local key = table.concat({source, class_name, spec_name, catalog and "Sets" or phase_name}, "|")
     local stamp = BIStAddon.liveDates[key]
     local header = BISt_source_to_name[source]
-    local checked = stamp and ("Проверено " .. stamp:gsub("^(%d%d%d%d)%-(%d%d)%-(%d%d)", "%3.%2.%1")) or "Ещё нет данных"
+    local checked = stamp and L.Checked:format(stamp) or L.NoData
     statusText:SetText(header .. "   /   " .. checked)
     local slots = BISt_bislists[class_name]
         and BISt_bislists[class_name][spec_name]
         and BISt_bislists[class_name][spec_name][phase_name]
     if not slots then
         if catalog then
-            emptyText:SetText("Автор пока не добавил предметы в эту вкладку.")
+            emptyText:SetText(L.Empty)
         elseif phase_name == "Budget" and stamp then
-            emptyText:SetText("У источника нет бюджетного комплекта для этого спека.")
+            emptyText:SetText(L.Missing)
         else
-            emptyText:SetText("Нажми «Импорт», чтобы загрузить списки.")
+            emptyText:SetText(L.Load)
         end
         emptyText:Show()
         content:SetHeight(1)
@@ -324,7 +325,8 @@ local function drawSpecData()
                 z:SetHeight(rowHeight)
             end
             local lbl = getLabel()
-            lbl:SetText(slot.slot_name or "")
+            lbl:SetWidth(ENH_X - PAD - 4)
+            lbl:SetText(L[slot.slot_name])
             lbl:ClearAllPoints()
             lbl:SetPoint("LEFT", content, "TOPLEFT", PAD, top - ROW_H / 2)
             lbl:SetJustifyH("LEFT")
@@ -366,7 +368,7 @@ local function classOptions()
     local opts = {}
     for ci, cl in ipairs(BISt_classes) do
         opts[#opts + 1] = {
-            text = cl.name, value = ci,
+            text = L[cl.name], value = ci,
             icon = BISt_spec_icons[cl.name] and BISt_spec_icons[cl.name].classIcon,
             color = classColorTbl(cl.name),
         }
@@ -380,7 +382,7 @@ local function specOptions(ci)
     if not cl then return opts end
     for si, sp in ipairs(cl.specs) do
         opts[#opts + 1] = {
-            text = sp, value = si,
+            text = L[sp], value = si,
             icon = BISt_spec_icons[cl.name] and BISt_spec_icons[cl.name][sp],
         }
     end
@@ -524,6 +526,8 @@ local function buildWindow()
     specDD = W.dropdown(toolbar, 150); specDD:SetPoint("LEFT", classDD, "RIGHT", 8, 0)
     phaseDD = W.dropdown(toolbar, 130); phaseDD:SetPoint("LEFT", specDD, "RIGHT", 8, 0)
 
+    classDD.menuWidth = 196
+    specDD.menuWidth = 212
     phaseDD.menuWidth = 250
     phaseDD.label:ClearAllPoints()
     phaseDD.label:SetPoint("LEFT", 9, 0)
@@ -549,14 +553,14 @@ local function buildWindow()
     gh:SetPoint("TOPRIGHT", toolbar, "BOTTOMRIGHT", 0, 0)
     gh:SetHeight(24)
     local function ghLabel(txt, x, justify)
-        local fs = W.text(gh, 11, C.textMuted); fs:SetText(txt)
+        local fs = W.text(gh, 11, C.textMuted); W.bind(fs, txt)
         fs:SetPoint("LEFT", gh, "LEFT", x, 0)
         if justify then fs:SetJustifyH(justify) end
         return fs
     end
     ghLabel("Slot", PAD)
     ghLabel("Enh", ENH_X)
-    W.color(ghLabel("Предметы по приоритету", cellX(1)), "SetTextColor", C.accent)
+    W.color(ghLabel("Priority", cellX(1)), "SetTextColor", C.accent)
     local ghbot = gh:CreateTexture(nil, "BORDER")
     W.color(ghbot, "SetColorTexture", C.border, 0.6)
     ghbot:SetPoint("BOTTOMLEFT"); ghbot:SetPoint("BOTTOMRIGHT"); ghbot:SetHeight(1)
@@ -571,10 +575,10 @@ local function buildWindow()
     statusText:SetPoint("TOPLEFT", 12, -6)
     statusText:SetPoint("TOPRIGHT", -12, -6)
     statusText:SetJustifyH("LEFT")
-    local helpButton = W.button(footer, "Как обновить списки?", 184, 24)
+    local helpButton = W.button(footer, "Help", 184, 24)
     helpButton:SetPoint("BOTTOMLEFT", 10, 5)
     helpButton:SetScript("OnClick", function() BIStAddon:openUpdateHelp(f) end)
-    local importButton = W.button(footer, "Импорт", 184, 24)
+    local importButton = W.button(footer, "Import", 184, 24)
     importButton:SetPoint("BOTTOMRIGHT", -28, 5)
     importButton:SetScript("OnClick", function()
         BIStAddon:openJSONImport(f)
