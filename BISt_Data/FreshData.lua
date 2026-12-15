@@ -1,3 +1,0 @@
-BIStAuto = {}
-BIStChecks = {}
-BIStReceipts = {}

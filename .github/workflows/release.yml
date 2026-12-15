@@ -28,7 +28,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="bist-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
-          gh release create "$tag" BISt.zip lists/*.json lists/bist-all.txt lists/AutoData.lua --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "BISt · $(date -u +%F)" --notes "[Скачать аддон с помощником (BISt.zip)](https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/BISt.zip) · [Строка для импорта](https://raw.githubusercontent.com/$GITHUB_REPOSITORY/data/bist-all.txt) · [Скачать AutoData.lua](https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/AutoData.lua)"
+          gh release create "$tag" BISt.zip lists/*.json lists/bist-all.txt lists/AutoData.lua --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "BISt · $(date -u +%F)" --notes "[Скачать BISt.zip](https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/BISt.zip) · [Строка для импорта](https://raw.githubusercontent.com/$GITHUB_REPOSITORY/data/bist-all.txt) · [Скачать AutoData.lua](https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/AutoData.lua)"
       - name: Publish import text and JSON for copying in the browser
         env:
           GH_TOKEN: ${{ github.token }}

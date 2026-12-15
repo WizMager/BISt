@@ -123,24 +123,18 @@ end
 function addon:openUpdateHelp(parent)
     self.Widgets.closeDropdown()
     if not help then
-        help = modal(parent, "Как обновить списки?", 366)
+        help = modal(parent, "Как обновить списки?", 256)
         local card = help.card
-        line(card, 44, "1. Импорт в игре без Python и /reload", true)
+        line(card, 44, "1. Импорт в игре без перезагрузки", true)
         line(card, 64, "Нажми «Импорт», открой ссылку в браузере и скопируй\nвсю строку (Ctrl+A, Ctrl+C). Вставь её и нажми «Применить».")
-        line(card, 105, "2. Готовый файл с GitHub без Python", true)
+        line(card, 105, "2. Готовый файл с GitHub", true)
         line(card, 125, "Скопируй ссылку (Ctrl+C) и открой её в браузере.")
         link(help, 141, fileURL)
         line(card, 170, "Замени AutoData.lua в _forever_/Interface/AddOns/BISt.\nВведи /reload или войди в игру.")
-        line(card, 210, "3. Помощник для Windows с Python 3.9+", true)
-        line(card, 230, "Запусти BISt Update.cmd из той же папки. Он скачает\nсписки с обоих сайтов и закроется. Открой BISt заново\nи нажми «Обновить», если кнопка активна.")
-        help.status = line(card, 285, "")
         local button = self.Widgets.button(card, "Перейти к импорту", 164, 24)
         button:SetPoint("BOTTOMLEFT", 16, 12)
         button:SetScript("OnClick", function() help:Hide() addon:openJSONImport(parent) end)
     end
-    help.status:SetText(self.windowCheckHint or (self:hasWindowUpdate() and
-        "Доступны новые списки. Нажми «Обновить»." or
-        "«Нет новых» означает, что в проверенных файлах нет более свежих списков."))
     help:Show()
 end
 

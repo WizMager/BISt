@@ -290,13 +290,7 @@ local function drawSpecData()
     local catalog = BIStAddon.datasets[source].catalogs[class_name .. "|" .. spec_name]
     local key = table.concat({source, class_name, spec_name, catalog and "Sets" or phase_name}, "|")
     local stamp = BIStAddon.liveDates[key]
-    local check = BIStChecks and BIStChecks[key]
     local header = BISt_source_to_name[source]
-    if check == "network" then
-        header = header .. " - сайт недоступен"
-    elseif check == "format" then
-        header = header .. " - ошибка списка"
-    end
     local checked = stamp and ("Проверено " .. stamp:gsub("^(%d%d%d%d)%-(%d%d)%-(%d%d)", "%3.%2.%1")) or "Ещё нет данных"
     statusText:SetText(header .. "   /   " .. checked)
     local slots = BISt_bislists[class_name]
@@ -308,7 +302,7 @@ local function drawSpecData()
         elseif phase_name == "Budget" and stamp then
             emptyText:SetText("У источника нет бюджетного комплекта для этого спека.")
         else
-            emptyText:SetText("Нажми «Импорт» или «Обновить».")
+            emptyText:SetText("Нажми «Импорт», чтобы загрузить списки.")
         end
         emptyText:Show()
         content:SetHeight(1)
@@ -584,22 +578,10 @@ local function buildWindow()
     local helpButton = W.button(footer, "Как обновить списки?", 184, 24)
     helpButton:SetPoint("BOTTOMLEFT", 10, 5)
     helpButton:SetScript("OnClick", function() BIStAddon:openUpdateHelp(f) end)
-    local updateButton = W.button(footer, "Обновить", 104, 24)
-    updateButton:SetPoint("BOTTOMRIGHT", -28, 5)
-    local importButton = W.button(footer, "Импорт", 104, 24)
-    importButton:SetPoint("RIGHT", updateButton, "LEFT", -5, 0)
+    local importButton = W.button(footer, "Импорт", 184, 24)
+    importButton:SetPoint("BOTTOMRIGHT", -28, 5)
     importButton:SetScript("OnClick", function()
         BIStAddon:openJSONImport(f)
-    end)
-    f.refreshUpdateButton = function()
-        local available = BIStAddon:hasWindowUpdate()
-        updateButton:SetEnabled(available)
-        updateButton.disabled = not available
-        updateButton.label:SetText(available and "Обновить" or BIStAddon.windowCheckLabel or "Нет новых")
-        updateButton:SetAlpha(available and 1 or 0.5)
-    end
-    updateButton:SetScript("OnClick", function()
-        BIStAddon:forceUpdate()
     end)
     -- Pin the frame to its current top-left corner so vertical sizing keeps the
     -- top edge fixed (a CENTER-anchored frame would resize from the middle).
@@ -647,7 +629,6 @@ function BIStAddon:reloadData()
         phaseDD:SetOptions(self:phaseOptions()); phaseDD:SetValue(self.selectedSet)
         refreshHighlightBtn()
         if main_frame.refreshSource then main_frame.refreshSource() end
-        main_frame.refreshUpdateButton()
         drawSpecData()
     end
 end
@@ -657,7 +638,6 @@ function BIStAddon:createMainFrame()
         self:closeMainFrame()
         return
     end
-    self:checkWindowLists()
     if not main_frame then buildWindow() end
     self:reloadData()
     main_frame:Show()

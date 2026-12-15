@@ -11,8 +11,7 @@ from urllib.error import URLError
 from http.client import HTTPException
 from zipfile import ZIP_DEFLATED, ZipFile
 
-from sources import download, list_targets
-from snapshot import TABLES, encode_store, pack_snapshot, store_result
+from sources import download, list_targets, pack_sets
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -61,13 +60,20 @@ def import_string(catalogs):
     return "".join(result)
 
 
+def lua_lists(table, records):
+    lines = [table + " = {}"]
+    for key, value in records.items():
+        if not re.fullmatch(r"[a-zA-Z0-9 |.-]+", key) or not re.fullmatch(r"[a-zA-Z0-9 |:;,./=-]+", value):
+            raise ValueError("Invalid snapshot encoding")
+        lines.append(f'{table}["{key}"] = "{value}"')
+    return ("\n".join(lines) + "\n").encode("ascii")
+
+
 def build():
     with ThreadPoolExecutor(max_workers=4) as pool:
         records = list(pool.map(fetch, list_targets()))
     checked = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
-    data = ["BIStGuildLists = {}"]
-    files, catalogs = {}, {}
-    store = {name: {} for name in TABLES}
+    data, files, catalogs = {}, {}, {}
     for (source, cls, spec), sets in records:
         name = f"{cls}-{spec}".lower().replace(" ", "-") + ".json"
         record = files.setdefault(name, {"format": "BISt-1", "class": cls, "spec": spec,
@@ -75,11 +81,9 @@ def build():
         record[source], record[source + "budget"] = legacy_rows(sets)
         catalog = catalogs.setdefault(name, {"format": "BISt-3", "class": cls, "spec": spec,
                                              "phase": "Sets", "checked": checked})
-        payload = pack_snapshot(checked, sets)
-        store_result(store, (source, cls, spec), "ok", payload)
-        catalog[source] = payload.split("|", 1)[1]
-        data.append(f'BIStGuildLists["{source}|{cls}|{spec}|Sets"] = "{payload}"')
-    snapshot = ("\n".join(data) + "\n").encode("ascii")
+        catalog[source] = pack_sets(sets)
+        data[f"{source}|{cls}|{spec}|Sets"] = checked + "|" + catalog[source]
+    snapshot = lua_lists("BIStGuildLists", data)
     with tempfile.TemporaryDirectory(dir=ROOT) as temp:
         archive = Path(temp, "BISt.zip")
         with ZipFile(archive, "w", ZIP_DEFLATED) as out:
@@ -89,13 +93,6 @@ def build():
                 if path.name in {"LICENSE", "OFL.txt"} or path.suffix in {".lua", ".toc", ".xml", ".tga", ".ttf"}:
                     out.write(path, path.relative_to(ROOT).as_posix())
             out.writestr("BISt/GuildData.lua", snapshot)
-            for name in ("BISt_Data.toc", "FreshData.lua"):
-                out.write(ROOT / "BISt_Data" / name, "BISt_Data/" + name)
-            for path in (ROOT / "helper").rglob("*"):
-                if path.is_file() and path.suffix in {".cmd", ".py", ".toc", ".lua"}:
-                    out.write(path, path.relative_to(ROOT / "helper").as_posix())
-            for name in ("sources.py", "snapshot.py"):
-                out.write(ROOT / "publisher" / name, "BISt/Companion/" + name)
         with ZipFile(archive) as check:
             if check.testzip():
                 raise ValueError("Unreadable ZIP")
@@ -120,7 +117,7 @@ def build():
         if len(encoded) > 2 * 1024 * 1024:
             raise ValueError("Compressed import exceeds the in-game import limit")
         (lists / "bist-all.txt").write_bytes(encoded.encode("ascii"))
-        (lists / "AutoData.lua").write_bytes(encode_store(store, len(records), len(records)).encode("ascii"))
+        (lists / "AutoData.lua").write_bytes(lua_lists("BIStAuto", data))
         (ADDON / "GuildData.lua").write_bytes(snapshot)
         archive.replace(ROOT / "BISt.zip")
     print(f"Built BISt.zip with {len(records)} verified lists.")

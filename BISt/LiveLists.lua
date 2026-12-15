@@ -289,7 +289,6 @@ function addon:applyJSONRecords(records, full, checkpoint)
     else
         changed = importPublished(incoming, true)
     end
-    for key in pairs(incoming) do if BIStChecks then BIStChecks[key] = nil end end
     if not full then
         self.db.char.class_index, self.db.char.spec_index, self.db.char.phase_index = clsIndex, specIndex, 1
     end
@@ -300,96 +299,13 @@ function addon:applyJSONRecords(records, full, checkpoint)
     return true, "Импортировано: " .. records[1].class .. " / " .. records[1].spec
 end
 
--- Each run publishes both sources together and has a unique receipt, even
--- when two updates finish in the same minute.
-local function importHelperData(requested)
-    local token, count, total
-    for key, result in pairs(BIStReceipts or {}) do
-        if key:match("^manual|%d+$") then
-            count, total = result:match("^(%d+) of (%d+)$")
-            if count then token = key break end
-        end
-    end
-    local changed = importPublished(BIStAuto)
-    if requested or (token and token ~= BIStDB.lastHelperRun) then
-        local text
-        if changed > 0 then
-            text = "Обновлено списков: " .. changed .. "."
-        elseif not next(BIStAuto or {}) and not token then
-            text = "Скачанных списков пока нет. Запусти BISt Update.cmd или нажми «Импорт»."
-        else
-            text = "Более свежих списков в файле нет."
-        end
-        if count and count ~= total then
-            text = text .. " Помощник получил " .. count .. " из " .. total .. " списков."
-        end
-        print("|cffc79c6eBISt|r — " .. text)
-    end
-    if token then BIStDB.lastHelperRun = token end
-end
-
 function addon:loadFreshLists()
     if type(BIStDB.downloadedLists) ~= "table" then BIStDB.downloadedLists = {} end
     for key, payload in pairs(BIStDB.downloadedLists) do applySnapshot(key, payload) end
     importPublished(BIStGuildLists)
-    importHelperData(BIStDB.checkListsOnReload)
-    BIStDB.checkListsOnReload = nil
+    local changed = importPublished(BIStAuto)
+    if changed > 0 then
+        print("|cffc79c6eBISt|r — Из AutoData.lua загружено списков: " .. changed .. ".")
+    end
     self:selectDataset()
-end
-
--- Only opening the window reads disk. The first file works with older helpers
--- too. The other two modules allow fresh reads on subsequent openings.
-local readers = {"BISt_Data", "BISt_HelperProbe", "BISt_HelperConfirm"}
-local pendingDates = {}
-
-function addon:checkWindowLists()
-    self.windowCheckHint = nil
-    self.windowCheckLabel = nil
-    if InCombatLockdown() then
-        self.windowCheckLabel = "После боя"
-        self.windowCheckHint = "Чтобы проверить файлы, открой окно BISt после боя."
-        return
-    end
-    local checked
-    for _, name in ipairs(readers) do
-        if not C_AddOns.IsAddOnLoaded(name) and (not C_AddOns.DoesAddOnExist or C_AddOns.DoesAddOnExist(name)) then
-            BIStWindowData = nil
-            if C_AddOns.LoadAddOn(name) then
-                if BIStWindowData then
-                    BIStAuto, BIStChecks, BIStReceipts = BIStWindowData.lists, BIStWindowData.checks, BIStWindowData.receipts
-                end
-                checked = name == "BISt_Data" or BIStWindowData ~= nil
-                BIStWindowData = nil
-                break
-            end
-        end
-    end
-    if not checked then
-        -- Without a fresh read the button still reflects the last known lists.
-        self.windowCheckHint = "Если помощник скачал списки после последней проверки, введи /reload, чтобы применить их."
-    end
-    pendingDates = {}
-    for key, payload in pairs(BIStAuto or {}) do
-        local stamp = type(payload) == "string" and payload:match("^([^|]+)|")
-        local phases, dataset, cls, spec, phase = snapshotTarget(key)
-        if phases and stamp and (not self.liveDates[key] or stamp > self.liveDates[key])
-            and (phase == "Sets" or not dataset.catalogs[cls .. "|" .. spec])
-            and decodeSnapshot(payload, phase) then
-            pendingDates[key] = stamp
-        end
-    end
-end
-
-function addon:hasWindowUpdate()
-    for key, stamp in pairs(pendingDates) do
-        if not self.liveDates[key] or stamp > self.liveDates[key] then return true end
-    end
-    return false
-end
-
-function addon:forceUpdate()
-    if not self:hasWindowUpdate() then return end
-    importHelperData(true)
-    self:reloadData()
-    self:refreshVisibleTooltip()
 end
