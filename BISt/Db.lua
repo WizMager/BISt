@@ -7,10 +7,9 @@ local defaults = {
     setChoices = {},
     minimap = { hide = false },
     minimap_icon = true,
-    filter_class_names = false,
-    tooltip_with_ctrl = false,
-    highlight_mode = "class", -- "none" | "class" | "spec"
-    filter_mode = "none",     -- "none" | "class" | "spec" (hide non-matching specs)
+    show_tooltips = true,
+    highlight_mode = "class",
+    filter_mode = "none",
 }
 
 local function applyDefaults(dst, src)
@@ -76,6 +75,10 @@ function BIStAddon:initDb()
     -- drop removed settings from older versions
     char.filter_specs = nil
     char.highlight_spec = nil
+    char.filter_class_names = nil
+    char.tooltip_with_ctrl = nil
+    if char.highlight_mode == "spec" then char.highlight_mode = "class" end
+    if char.filter_mode == "spec" then char.filter_mode = "class" end
 
     applyDefaults(char, defaults)
     self.db = { char = char }

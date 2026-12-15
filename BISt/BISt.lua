@@ -24,28 +24,8 @@ local function classColor(class_name)
     return 1, 0.8, 0
 end
 
-local function isHighlighted(class_name, spec_name)
-    local mode = BIStAddon.db.char.highlight_mode
-    if mode == "class" then
-        return class_name == BIStAddon.playerClassName
-    elseif mode == "spec" then
-        return class_name == BIStAddon.playerClassName
-            and BIStAddon.playerSpecs and BIStAddon.playerSpecs[spec_name] == true
-    end
-    return false
-end
-
--- Filter mode mirrors the highlight modes, but hides non-matching specs instead
--- of recoloring them. "none" shows everything.
-local function passesFilter(class_name, spec_name)
-    local mode = BIStAddon.db.char.filter_mode
-    if mode == "class" then
-        return class_name == BIStAddon.playerClassName
-    elseif mode == "spec" then
-        return class_name == BIStAddon.playerClassName
-            and BIStAddon.playerSpecs and BIStAddon.playerSpecs[spec_name] == true
-    end
-    return true
+local function passesFilter(class_name)
+    return BIStAddon.db.char.filter_mode ~= "class" or class_name == BIStAddon.playerClassName
 end
 
 -- True if at least one spec for this item survives the current filter.
@@ -53,23 +33,18 @@ local function hasBisToShow(itemId)
     local item = BISt_items and BISt_items[itemId]
     if not item or #item == 0 then return false end
     for _, spec in ipairs(item) do
-        if passesFilter(spec.class_name, spec.spec_name) then return true end
+        if passesFilter(spec.class_name) then return true end
     end
     return false
-end
-
-local function classNamesFiltered()
-    return BIStAddon.db.char.filter_class_names == true
 end
 
 local function printSpecLine(tooltip, slot, class_name, spec_name)
     local slot_name = slot.name
     local suffix = slot.suffix
     local slot_ranks = slot.ranks
-    local prefix = classNamesFiltered() and "" or "   "
 
     local icon = BISt_spec_icons[class_name] and BISt_spec_icons[class_name][spec_name]
-    local left_text = prefix
+    local left_text = "   "
     if icon then left_text = left_text .. "|T" .. icon .. ":14|t " end
     left_text = left_text .. spec_name
     if slot_name == "Off hand" or slot_name:match("^Weapon") or slot_name:match("^Finger %d") or slot_name:match("^Trinket %d") then
@@ -80,7 +55,7 @@ local function printSpecLine(tooltip, slot, class_name, spec_name)
     end
 
     local r, g, b
-    if isHighlighted(class_name, spec_name) then
+    if BIStAddon.db.char.highlight_mode == "class" and class_name == BIStAddon.playerClassName then
         r, g, b = 0.074, 0.964, 0.129
     else
         r, g, b = classColor(class_name)
@@ -89,39 +64,20 @@ local function printSpecLine(tooltip, slot, class_name, spec_name)
     tooltip:AddDoubleLine(left_text, slot_ranks or "", r, g, b, r, g, b)
 end
 
-local function printClassName(tooltip, class_name)
-    tooltip:AddLine(class_name, 1, 0.8, 0)
-end
-
--- Fill `tooltip` with the BiS lines for itemId. Returns true if anything added.
+-- Only called after hasBisToShow has found a matching class.
 local function populate(tooltip, itemId)
-    if not itemId or BISt_items == nil or BISt_items[itemId] == nil then return false end
-    local item = BISt_items[itemId]
-    if #item == 0 then return false end
-
-    -- Apply the filter mode: keep only the specs that match (all, when "none").
-    local matches = {}
-    for _, spec in ipairs(item) do
-        if passesFilter(spec.class_name, spec.spec_name) then
-            matches[#matches + 1] = spec
-        end
-    end
-    if #matches == 0 then return false end
-
     tooltip:AddDoubleLine("Spec name", BISt_phases_string or "", 1, 1, 0, 1, 1, 0)
-
-    local previous_class = nil
-    for _, spec in ipairs(matches) do
+    local previous_class
+    for _, spec in ipairs(BISt_items[itemId]) do
         local class_name = spec.class_name
-        local spec_name = spec.spec_name
-        for _, slot in ipairs(spec.slots) do
-            if not classNamesFiltered() then
-                if previous_class ~= class_name then
-                    printClassName(tooltip, class_name)
-                    previous_class = class_name
-                end
+        if passesFilter(class_name) then
+            if previous_class ~= class_name then
+                tooltip:AddLine(class_name, 1, 0.8, 0)
+                previous_class = class_name
             end
-            printSpecLine(tooltip, slot, class_name, spec_name)
+            for _, slot in ipairs(spec.slots) do
+                printSpecLine(tooltip, slot, class_name, spec.spec_name)
+            end
         end
     end
 
@@ -133,7 +89,6 @@ local function populate(tooltip, itemId)
             tooltip:AddLine("You have this item in your inventory", 0.074, 0.964, 0.129)
         end
     end
-    return true
 end
 
 local function ensureExtraTip()
@@ -159,7 +114,6 @@ local function showExtra(host, itemId)
     end
 
     hideExtra()
-    if BIStAddon.db.char.tooltip_with_ctrl and not IsControlKeyDown() then return end
 
     -- Bail early if there's nothing to show (no data, or the filter hides it
     -- all), so we never flash an empty box.
@@ -236,11 +190,29 @@ local function tooltipItemId(tooltip, data)
     return nil
 end
 
+local function onItemTooltip(tooltip, data)
+    if not BIStAddon.db.char.show_tooltips then return end
+    if tooltip ~= GameTooltip and tooltip ~= ItemRefTooltip then return end
+    showExtra(tooltip, tooltipItemId(tooltip, data))
+end
+
 function BIStAddon:refreshVisibleTooltip()
     local host = anchorHost
     hideExtra()
+    if not self.db.char.show_tooltips then return end
+    -- An item tooltip may still be open when the setting is re-enabled.
     if host and not host:IsForbidden() and host:IsShown() then
-        showExtra(host, tooltipItemId(host))
+        onItemTooltip(host)
+        return
+    end
+    for _, tip in ipairs({GameTooltip, ItemRefTooltip}) do
+        if not tip:IsForbidden() and tip:IsShown() then
+            local itemId = tooltipItemId(tip)
+            if itemId then
+                showExtra(tip, itemId)
+                return
+            end
+        end
     end
 end
 
@@ -269,16 +241,10 @@ function BIStAddon:initBISt()
     if TooltipDataProcessor and TooltipDataProcessor.AddTooltipPostCall
         and Enum and Enum.TooltipDataType and Enum.TooltipDataType.Item then
         -- Modern engine: one post-call fires for every item tooltip.
-        TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, function(tooltip, data)
-            if tooltip ~= GameTooltip and tooltip ~= ItemRefTooltip then return end
-            showExtra(tooltip, tooltipItemId(tooltip, data))
-        end)
+        TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, onItemTooltip)
     else
         -- Legacy fallback: hook the item tooltip script directly.
-        local function hook(tt)
-            showExtra(tt, tooltipItemId(tt, nil))
-        end
-        GameTooltip:HookScript("OnTooltipSetItem", hook)
-        if ItemRefTooltip then ItemRefTooltip:HookScript("OnTooltipSetItem", hook) end
+        GameTooltip:HookScript("OnTooltipSetItem", onItemTooltip)
+        if ItemRefTooltip then ItemRefTooltip:HookScript("OnTooltipSetItem", onItemTooltip) end
     end
 end

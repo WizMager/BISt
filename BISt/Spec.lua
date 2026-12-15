@@ -201,7 +201,8 @@ local function detectViaTalents(className, specs)
     end
 end
 
-function BIStAddon:refreshPlayerSpecs()
+-- Talents only seed the initial selection for a new character.
+function BIStAddon:initSpec()
     local _, classFile = UnitClass("player")
     local className = CLASS_MAP[classFile or ""]
     BIStAddon.playerClassName = className
@@ -214,16 +215,4 @@ function BIStAddon:refreshPlayerSpecs()
         end
     end
     BIStAddon.playerSpecs = specs
-end
-
-function BIStAddon:initSpec()
-    local f = CreateFrame("Frame")
-    f:RegisterEvent("PLAYER_ENTERING_WORLD")
-    pcall(f.RegisterEvent, f, "PLAYER_TALENT_UPDATE")
-    pcall(f.RegisterEvent, f, "CHARACTER_POINTS_CHANGED")
-    pcall(f.RegisterEvent, f, "ACTIVE_TALENT_GROUP_CHANGED")
-    pcall(f.RegisterEvent, f, "TRAIT_CONFIG_UPDATED")
-    pcall(f.RegisterEvent, f, "ACTIVE_COMBAT_CONFIG_CHANGED")
-    f:SetScript("OnEvent", function() BIStAddon:refreshPlayerSpecs() end)
-    BIStAddon:refreshPlayerSpecs()
 end

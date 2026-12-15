@@ -41,6 +41,7 @@ local function build(mf)
             rb:SetPoint("TOPLEFT", 16, y); y = y - 24
             rb:SetOnClick(function()
                 onSelect(mode)
+                BIStAddon:refreshVisibleTooltip()
                 for m, r in pairs(radios) do r:SetSelected(m == mode) end
             end)
             radios[mode] = rb
@@ -61,19 +62,17 @@ local function build(mf)
 
     sectionLabel("Highlight in tooltips")
     local hlRadios = {}
-    local hlRadio = makeRadioGroup(hlRadios, function(m) BIStAddon:setHighlightMode(m) end)
+    local hlRadio = makeRadioGroup(hlRadios, function(m) db.highlight_mode = m end)
     hlRadio("none", "None")
     hlRadio("class", "Your class")
-    hlRadio("spec", "Current spec(s) (experimental)")
 
     y = y - 8
 
     sectionLabel("Filter in tooltips")
     local flRadios = {}
-    local flRadio = makeRadioGroup(flRadios, function(m) BIStAddon:setFilterMode(m) end)
+    local flRadio = makeRadioGroup(flRadios, function(m) db.filter_mode = m end)
     flRadio("none", "None")
     flRadio("class", "Your class")
-    flRadio("spec", "Current spec(s) (experimental)")
 
     y = y - 6
     local div = card:CreateTexture(nil, "ARTWORK")
@@ -92,12 +91,12 @@ local function build(mf)
     local cbMinimap = makeCheck("Show minimap icon",
         function() return db.minimap_icon end,
         function(v) BIStAddon:setMinimapIcon(v) end)
-    local cbClassNames = makeCheck("Hide class names",
-        function() return db.filter_class_names end,
-        function(v) db.filter_class_names = v end)
-    local cbCtrl = makeCheck("Show item tooltips with Ctrl",
-        function() return db.tooltip_with_ctrl end,
-        function(v) db.tooltip_with_ctrl = v end)
+    local cbTooltips = makeCheck("Показывать BiS в подсказках",
+        function() return db.show_tooltips end,
+        function(v)
+            db.show_tooltips = v
+            BIStAddon:refreshVisibleTooltip()
+        end)
 
     card:SetHeight(-y + 16)
 
@@ -106,8 +105,7 @@ local function build(mf)
         for m, r in pairs(hlRadios) do r:SetSelected(m == db.highlight_mode) end
         for m, r in pairs(flRadios) do r:SetSelected(m == db.filter_mode) end
         cbMinimap:SetChecked(db.minimap_icon)
-        cbClassNames:SetChecked(db.filter_class_names)
-        cbCtrl:SetChecked(db.tooltip_with_ctrl)
+        cbTooltips:SetChecked(db.show_tooltips)
     end
 
     mf.settingsPanel = overlay

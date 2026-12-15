@@ -387,10 +387,6 @@ local function specOptions(ci)
     return opts
 end
 
-local function refreshHighlightBtn()
-    -- Highlight mode is configured in the settings panel; nothing to update here.
-end
-
 local function saveSelection()
     BIStAddon.db.char.class_index = class_index
     BIStAddon.db.char.spec_index = spec_index
@@ -627,7 +623,6 @@ function BIStAddon:reloadData()
         classDD:SetOptions(classOptions()); classDD:SetValue(class_index)
         specDD:SetOptions(specOptions(class_index)); specDD:SetValue(spec_index); specDD:SetDisabled(false)
         phaseDD:SetOptions(self:phaseOptions()); phaseDD:SetValue(self.selectedSet)
-        refreshHighlightBtn()
         if main_frame.refreshSource then main_frame.refreshSource() end
         drawSpecData()
     end
@@ -654,15 +649,6 @@ function BIStAddon:closeMainFrame()
 end
 
 function BIStAddon:getMainFrame() return main_frame end
-
-function BIStAddon:setHighlightMode(mode)
-    BIStAddon.db.char.highlight_mode = mode
-    refreshHighlightBtn()
-end
-
-function BIStAddon:setFilterMode(mode)
-    BIStAddon.db.char.filter_mode = mode
-end
 
 function BIStAddon:initBislists()
     C = BIStAddon.Colors

@@ -53,7 +53,6 @@ end
 
 function BIStAddon:changeDataSource(data_source)
     BIStAddon.db.char.data_source = data_source
-    if BIStAddon.refreshPlayerSpecs then BIStAddon:refreshPlayerSpecs() end
     BIStAddon:initBislists()
     BIStAddon:reloadData()
     BIStAddon:refreshVisibleTooltip()
