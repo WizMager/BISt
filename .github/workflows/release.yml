@@ -21,8 +21,19 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Fetch and validate all Forever lists
-        run: python3 publisher/build.py
+      - name: Get the previous catalog for a code-only release
+        if: github.event_name == 'push' && contains(github.event.head_commit.message, '[reuse-lists]')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download --repo "$GITHUB_REPOSITORY" --pattern bist-all-v3.json --dir "$RUNNER_TEMP"
+      - name: Build and validate all Forever lists
+        run: |
+          if [[ -f "$RUNNER_TEMP/bist-all-v3.json" ]]; then
+            python3 publisher/build.py --catalog "$RUNNER_TEMP/bist-all-v3.json"
+          else
+            python3 publisher/build.py
+          fi
       - name: Publish the complete addon
         env:
           GH_TOKEN: ${{ github.token }}

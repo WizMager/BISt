@@ -302,6 +302,11 @@ local function rowHeight(slot)
     return ROW_H + (#slot > 6 and 17 or 0)
 end
 
+local normalStatus
+function BIStAddon:updateGuildStatus(message)
+    if statusText then statusText:SetText(message or normalStatus or "") end
+end
+
 local function renderSpecData()
     if not content then return end
     drawGeneration = drawGeneration + 1
@@ -317,7 +322,8 @@ local function renderSpecData()
     local stamp = BIStAddon.liveDates[key]
     local header = BISt_source_to_name[source]
     local checked = stamp and L.Checked:format(stamp) or L.NoData
-    statusText:SetText(header .. "   /   " .. checked)
+    normalStatus = header .. "   /   " .. checked
+    BIStAddon:updateGuildStatus(BIStAddon:guildStatus())
     local classes = BIStAddon.datasets[source].lists
     local sets = classes[class_name] and classes[class_name][spec_name]
     local slots = sets and sets[phase_name]
@@ -460,6 +466,8 @@ local function buildWindow()
     W.skin(f, "frame", 14)
     W.reveal(f)
 
+    -- Escape hides this frame directly. The shared menu and click catcher live on UIParent.
+    f:HookScript("OnHide", W.closeDropdown)
     tinsert(UISpecialFrames, "BIStMainFrame")
 
     local pos = BIStAddon.db.char.bis_list_window
@@ -606,10 +614,13 @@ local function buildWindow()
     statusText:SetPoint("TOPLEFT", 12, -6)
     statusText:SetPoint("TOPRIGHT", -12, -6)
     statusText:SetJustifyH("LEFT")
-    local helpButton = W.button(footer, "Help", 184, 24)
+    local helpButton = W.button(footer, "Help", 160, 24)
     helpButton:SetPoint("BOTTOMLEFT", 10, 5)
     helpButton:SetScript("OnClick", function() BIStAddon:openUpdateHelp(f) end)
-    local importButton = W.button(footer, "Import", 184, 24)
+    local syncButton = W.button(footer, "SyncNow", 144, 24)
+    syncButton:SetPoint("LEFT", helpButton, "RIGHT", 6, 0)
+    syncButton:SetScript("OnClick", function() BIStAddon:requestGuildSync() end)
+    local importButton = W.button(footer, "Import", 92, 24)
     importButton:SetPoint("BOTTOMRIGHT", -28, 5)
     importButton:SetScript("OnClick", function()
         BIStAddon:openJSONImport(f)
@@ -671,7 +682,6 @@ function BIStAddon:createMainFrame()
 end
 
 function BIStAddon:closeMainFrame()
-    W.closeDropdown()
     if BIStAddon.closeSettings then BIStAddon:closeSettings() end
     if main_frame then
         main_frame:StopMovingOrSizing()

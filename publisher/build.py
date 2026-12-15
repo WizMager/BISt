@@ -1,4 +1,5 @@
-"""Build the player ZIP from the two Forever sources on the publisher's machine."""
+"""Build BISt from the two Forever sources or a published v3 catalog."""
+import argparse
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 import json
@@ -69,10 +70,37 @@ def lua_lists(table, records):
     return ("\n".join(lines) + "\n").encode("ascii")
 
 
-def build():
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        records = list(pool.map(fetch, list_targets()))
-    checked = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+def read_catalog(path):
+    rows = json.loads(path.read_bytes())
+    targets = list_targets()
+    by_spec = {(row["class"], row["spec"]): row for row in rows}
+    if len(by_spec) != len(rows) or set(by_spec) != {(c, s) for _, c, s in targets}:
+        raise ValueError("Incomplete or duplicate specialization")
+    checked = rows[0]["checked"]
+    datetime.strptime(checked, "%Y-%m-%d %H:%M UTC")
+    records = []
+    for key in targets:
+        source, cls, spec = key
+        row = by_spec[cls, spec]
+        if row["format"] != "BISt-3" or row["phase"] != "Sets" or row["checked"] != checked:
+            raise ValueError("Inconsistent catalog")
+        sets = {}
+        for entry in row[source].split("/"):
+            label, items = entry.split("=", 1)
+            sets[bytes.fromhex(label).decode("utf-8")] = items
+        if pack_sets(sets) != row[source]:
+            raise ValueError("Invalid catalog encoding")
+        records.append((key, sets))
+    return records, checked
+
+
+def build(catalog_path=None):
+    if catalog_path is not None:
+        records, checked = read_catalog(catalog_path)
+    else:
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            records = list(pool.map(fetch, list_targets()))
+        checked = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     data, files, catalogs = {}, {}, {}
     for (source, cls, spec), sets in records:
         name = f"{cls}-{spec}".lower().replace(" ", "-") + ".json"
@@ -124,4 +152,6 @@ def build():
 
 
 if __name__ == "__main__":
-    build()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--catalog", type=Path, help="Reuse a published bist-all-v3.json without refreshing its date")
+    build(parser.parse_args().catalog)

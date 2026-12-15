@@ -11,7 +11,7 @@ for method in ([[
     RegisterEvent SetToplevel SetMovable SetResizable SetResizeBounds
     AddMaskTexture RemoveMaskTexture EnableMouseWheel SetOrientation
     SetThumbTexture SetValueStep SetMinMaxValues SetValue SetObeyStepOnDrag
-    StopMovingOrSizing
+    StopMovingOrSizing SetAutoFocus SetMaxBytes SetCursorPosition ClearFocus HighlightText SetWordWrap
 ]]):gmatch("%S+") do Frame[method] = noop end
 function CreateFrame(kind)
     local f = setmetatable({kind=kind, scripts={}, shown=true, points={}}, {__index=Frame})
@@ -33,6 +33,7 @@ function Frame:SetFont(path, size, flags) assert(path and size and flags == "") 
 function Frame:SetText(text) self.text = assert(text) end
 function Frame:SetTexture(value) self.texture = value end
 function Frame:IsShown() return self.shown end
+function Frame:SetEnabled(value) self.enabled = value end
 function Frame:Hide() self.shown = false self:fire("OnHide") end
 function Frame:Show() self.shown = true self:fire("OnShow") end
 function Frame:GetFrameLevel() return 1 end
@@ -71,7 +72,7 @@ for line in io.lines("BISt/BISt.toc") do
     local code = line:match("^Locales\\(%a+)%.lua")
     if code then dofile("BISt/Locales/" .. code .. ".lua") end
 end
-for _,file in ipairs({"Localization","Themes","Widgets","Db","Config","LiveLists","Bislist"}) do
+for _,file in ipairs({"Localization","Themes","Widgets","Db","Config","LiveLists","JsonImport","GuildSync","Bislist","Settings"}) do
     dofile("BISt/" .. file .. ".lua")
 end
 local addon = BIStAddon
@@ -121,3 +122,71 @@ addon:changeDataSource("wowtbc")
 assert(offset() == 0)
 checkGrid()
 print("Verified T1 grid, locale switching, scroll bounds and delayed icons")
+
+-- Escape hides a UISpecialFrames entry directly, bypassing closeMainFrame.
+local main, W = addon:getMainFrame(), addon.Widgets
+assert(UISpecialFrames[1] == "BIStMainFrame")
+local function checkEscape(first, expected)
+    local count = 0
+    for i = first, #frames do
+        local dd = frames[i]
+        if dd.SetOptions then
+            count = count + 1
+            dd:fire("OnClick")
+            assert(W._list:IsShown() and W._closer:IsShown())
+            main:Hide()
+            assert(not W._list:IsShown(), "dropdown survived Escape")
+            assert(not W._closer:IsShown(), "click catcher survived Escape")
+            addon:createMainFrame()
+            dd:fire("OnClick")
+            assert(W._list:IsShown(), "dropdown did not reopen on first click")
+            W._closer:fire("OnClick")
+            assert(not W._list:IsShown() and not W._closer:IsShown())
+        end
+    end
+    assert(count == expected)
+end
+checkEscape(1, 3)
+local firstSetting = #frames + 1
+addon:openSettings()
+checkEscape(firstSetting, 2)
+addon:closeSettings()
+checkGrid()
+print("Verified Escape and reopening for all five dropdowns")
+local syncButton
+for _, widget in ipairs(frames) do
+    if widget.label and widget.label.text == addon.L.SyncNow then syncButton = widget end
+end
+assert(syncButton and syncButton.enabled ~= false and not addon:syncEnabled())
+local requested = false
+function addon:requestGuildSync() requested = true end
+syncButton:fire("OnClick")
+assert(requested)
+local firstHelp = #frames+1
+addon:openUpdateHelp(main)
+for i=firstHelp,#frames do
+    assert(frames[i].kind ~= "Button" or not frames[i].label)
+end
+main:Hide()
+addon:createMainFrame()
+print("Verified update help and manual guild sync button")
+addon:openSettings()
+local guildBox, friendBox
+for _, f in ipairs(frames) do
+    if f.check and f.label then
+        if f.label.text == addon.L.SyncGuild then guildBox = f end
+        if f.label.text == addon.L.SyncFriends then friendBox = f end
+    end
+end
+assert(guildBox and friendBox and not guildBox.checked and not friendBox.checked)
+local guild, friends
+function addon:setGuildSync(v) guild = v return v end
+function addon:setFriendSync(v) friends = v end
+guildBox:fire("OnClick")
+friendBox:fire("OnClick")
+assert(guild and friends)
+guildBox:fire("OnClick")
+assert(not guild and friends)
+friendBox:fire("OnClick")
+assert(not guild and not friends)
+print("Verified independent guild and friend checkboxes")

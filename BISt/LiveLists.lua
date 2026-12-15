@@ -204,6 +204,41 @@ local function importPublished(records, acceptEqual)
     return changed
 end
 
+function addon.validListDate(stamp)
+    if type(stamp) ~= "string" then return false end
+    local y,m,d,h,mi = stamp:match("^(%d%d%d%d)%-(%d%d)%-(%d%d) (%d%d):(%d%d) UTC$")
+    if not y then return false end
+    y,m,d,h,mi = tonumber(y),tonumber(m),tonumber(d),tonumber(h),tonumber(mi)
+    local leap = y % 4 == 0 and (y % 100 ~= 0 or y % 400 == 0)
+    local days = ({31,leap and 29 or 28,31,30,31,30,31,31,30,31,30,31})[m]
+    return days and d >= 1 and d <= days and h <= 23 and mi <= 59
+        and stamp <= date("!%Y-%m-%d %H:%M UTC", GetServerTime()+300)
+end
+
+-- Rebuild the indexes in isolation, including newer local entries. The sync
+-- worker is discarded if a manual import commits before its next resume.
+function addon:applyGuildSnapshots(keys, incoming, checkpoint)
+    local batch = {datasets=self.newDatasets(), dates={}}
+    local saved = BIStDB.downloadedLists
+    local count = 0
+    for _, key in ipairs(keys) do
+        local payload = incoming[key]
+        if payload then
+            local stamp = payload:match("^([^|]+)|")
+            if not self.validListDate(stamp) or stamp <= (self.liveDates[key] or "") then return false end
+            count = count + 1
+        end
+        if not applySnapshot(key, payload or saved[key], batch) then return false end
+        checkpoint()
+    end
+    if count == 0 then return false end
+    for key, payload in pairs(incoming) do saved[key] = payload end
+    self.datasets, self.liveDates = batch.datasets, batch.dates
+    self:reloadData()
+    self:refreshVisibleTooltip()
+    return true
+end
+
 local function prepareJSON(record, incoming, batch, checkpoint)
     local clsIndex, specIndex
     for i, cls in ipairs(BISt_classes) do
@@ -223,15 +258,7 @@ local function prepareJSON(record, incoming, batch, checkpoint)
         end
     end
     local stamp = record.checked
-    local y,m,d,h,mi = stamp:match("^(%d%d%d%d)%-(%d%d)%-(%d%d) (%d%d):(%d%d) UTC$")
-    if not y then return false, L.BadDate end
-    y,m,d,h,mi = tonumber(y),tonumber(m),tonumber(d),tonumber(h),tonumber(mi)
-    local leap = y % 4 == 0 and (y % 100 ~= 0 or y % 400 == 0)
-    local days = ({31,leap and 29 or 28,31,30,31,30,31,31,30,31,30,31})[m]
-    if not days or d < 1 or d > days or h > 23 or mi > 59
-        or stamp > date("!%Y-%m-%d %H:%M UTC", GetServerTime()+300) then
-        return false, L.BadDate
-    end
+    if not addon.validListDate(stamp) then return false, L.BadDate end
     for _, src in ipairs({"wh","wowtbc"}) do
         if checkpoint then checkpoint() end
         for _, phase in ipairs(catalog and {"Sets"} or BISt_phases) do
@@ -295,6 +322,7 @@ function addon:applyJSONRecords(records, full, checkpoint)
     end
     self:reloadData()
     self:refreshVisibleTooltip()
+    if changed > 0 and self.guildListsChanged then self:guildListsChanged() end
     if changed == 0 then return true, L.Current end
     if full then return true, L.Success:format(#records, changed) end
     return true, L.Imported:format(L[records[1].class], L[records[1].spec])

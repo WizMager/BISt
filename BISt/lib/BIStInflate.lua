@@ -963,9 +963,16 @@ function LibDeflate:DecodeForPrint(str, checkpoint)
 	return table_concat(buffer)
 end
 
-function BIStAddon.inflateImport(text, limit, checkpoint)
-	local compressed = LibDeflate:DecodeForPrint(text, checkpoint)
+function BIStAddon.dataChecksum(data)
+	return ("%08x"):format(LibDeflate:Adler32(data))
+end
+
+function BIStAddon.inflateBytes(compressed, limit, checkpoint)
 	if not compressed then return end
 	local data, trailing = DecompressZlibInternal(compressed, limit, checkpoint)
 	if data and trailing == 0 then return data end
+end
+
+function BIStAddon.inflateImport(text, limit, checkpoint)
+	return BIStAddon.inflateBytes(LibDeflate:DecodeForPrint(text, checkpoint), limit, checkpoint)
 end

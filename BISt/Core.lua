@@ -1,5 +1,5 @@
 BIStAddon = BIStAddon or {}
-BIStAddon.AddonNameAndVersion = "BISt 2.3.1"
+BIStAddon.AddonNameAndVersion = "BISt 2.5.1"
 
 BISt_char_equipment = {}
 
@@ -42,6 +42,7 @@ local function init()
     BIStAddon:initBislists()
     BIStAddon:initBISt()
     BIStAddon:loadFreshLists()
+    BIStAddon:initGuildSync()
 end
 
 local loader = CreateFrame("Frame")

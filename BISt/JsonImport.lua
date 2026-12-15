@@ -83,8 +83,19 @@ local function modal(parent, title, height)
     heading:SetPoint("TOPLEFT", 16, -14)
     W.bind(heading, title)
     local function close() overlay:Hide() end
-    local button = W.button(card, "Close", 90, 24)
-    button:SetPoint("BOTTOMRIGHT", -16, 12)
+    local button
+    if title == "Help" then
+        button = W.iconButton(card, 26)
+        button:SetPoint("TOPRIGHT", -8, -8)
+        local icon = button:CreateTexture(nil, "ARTWORK")
+        icon:SetSize(13, 13)
+        icon:SetPoint("CENTER")
+        icon:SetTexture(W.art .. "close.tga")
+        W.color(icon, "SetVertexColor", C.textMuted)
+    else
+        button = W.button(card, "Close", 90, 24)
+        button:SetPoint("BOTTOMRIGHT", -16, 12)
+    end
     button:SetScript("OnClick", close)
     parent:HookScript("OnHide", close)
     return overlay
@@ -124,7 +135,7 @@ end
 function addon:openUpdateHelp(parent)
     self.Widgets.closeDropdown()
     if not help then
-        help = modal(parent, "Help", 292)
+        help = modal(parent, "Help", 354)
         local card = help.card
         line(card, 44, "MethodOne", true)
         line(card, 64, "HowPaste")
@@ -132,11 +143,14 @@ function addon:openUpdateHelp(parent)
         line(card, 140, "CopyLink")
         link(help, 160, fileURL)
         line(card, 191, "HowFile")
-        local button = self.Widgets.button(card, "OpenImport", 164, 24)
-        button:SetPoint("BOTTOMLEFT", 16, 12)
-        button:SetScript("OnClick", function() help:Hide() addon:openJSONImport(parent) end)
+        line(card, 240, "MethodGuild", true)
+        line(card, 261, "HowGuild")
     end
     help:Show()
+end
+
+function addon:isImportBusy()
+    return dialog and dialog.job ~= nil
 end
 
 -- Resume only while the modal is visible. The decoder and index builder
