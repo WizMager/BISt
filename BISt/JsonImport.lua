@@ -104,7 +104,7 @@ local function link(overlay, y, value)
     url:SetSize(390, 24)
     url:SetFont(addon.Widgets.fontPath, 12, "")
     url:SetAutoFocus(false)
-    url:SetMaxBytes(#value)
+    url:SetMaxBytes(#value + 1) -- Leave room for the string terminator.
     url:SetText(value)
     url:SetCursorPosition(0)
     url:SetScript("OnMouseUp", function(box)
