@@ -2,6 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 import json
+import zlib
 from pathlib import Path
 import re
 import tempfile
@@ -10,7 +11,8 @@ from urllib.error import URLError
 from http.client import HTTPException
 from zipfile import ZIP_DEFLATED, ZipFile
 
-from sources import download, list_targets, pack_sets
+from sources import download, list_targets
+from snapshot import TABLES, encode_store, pack_snapshot, store_result
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -41,12 +43,31 @@ def legacy_rows(sets):
     return sets[regular], sets.get(budget, "unavailable")
 
 
+def import_string(catalogs):
+    # zlib with Adler-32, then the little-endian 6-bit alphabet of LibDeflate.
+    raw = json.dumps(catalogs, separators=(",", ":")).encode("ascii")
+    alphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789()"
+    result = ["!BISt:3!"]
+    value = bits = 0
+    for byte in zlib.compress(raw, 9):
+        value |= byte << bits
+        bits += 8
+        while bits >= 6:
+            result.append(alphabet[value & 63])
+            value >>= 6
+            bits -= 6
+    if bits:
+        result.append(alphabet[value])
+    return "".join(result)
+
+
 def build():
     with ThreadPoolExecutor(max_workers=4) as pool:
         records = list(pool.map(fetch, list_targets()))
     checked = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     data = ["BIStGuildLists = {}"]
     files, catalogs = {}, {}
+    store = {name: {} for name in TABLES}
     for (source, cls, spec), sets in records:
         name = f"{cls}-{spec}".lower().replace(" ", "-") + ".json"
         record = files.setdefault(name, {"format": "BISt-1", "class": cls, "spec": spec,
@@ -54,8 +75,10 @@ def build():
         record[source], record[source + "budget"] = legacy_rows(sets)
         catalog = catalogs.setdefault(name, {"format": "BISt-3", "class": cls, "spec": spec,
                                              "phase": "Sets", "checked": checked})
-        catalog[source] = pack_sets(sets)
-        data.append(f'BIStGuildLists["{source}|{cls}|{spec}|Sets"] = "{checked}|{catalog[source]}"')
+        payload = pack_snapshot(checked, sets)
+        store_result(store, (source, cls, spec), "ok", payload)
+        catalog[source] = payload.split("|", 1)[1]
+        data.append(f'BIStGuildLists["{source}|{cls}|{spec}|Sets"] = "{payload}"')
     snapshot = ("\n".join(data) + "\n").encode("ascii")
     with tempfile.TemporaryDirectory(dir=ROOT) as temp:
         archive = Path(temp, "BISt.zip")
@@ -71,7 +94,8 @@ def build():
             for path in (ROOT / "helper").rglob("*"):
                 if path.is_file() and path.suffix in {".cmd", ".py", ".toc", ".lua"}:
                     out.write(path, path.relative_to(ROOT / "helper").as_posix())
-            out.write(ROOT / "publisher/sources.py", "BISt/Companion/sources.py")
+            for name in ("sources.py", "snapshot.py"):
+                out.write(ROOT / "publisher" / name, "BISt/Companion/" + name)
         with ZipFile(archive) as check:
             if check.testzip():
                 raise ValueError("Unreadable ZIP")
@@ -92,6 +116,11 @@ def build():
             if len(combined) > 2 * 1024 * 1024:
                 raise ValueError("Combined document exceeds the in-game import limit")
             (lists / name).write_text(combined, encoding="ascii")
+        encoded = import_string(list(catalogs.values()))
+        if len(encoded) > 2 * 1024 * 1024:
+            raise ValueError("Compressed import exceeds the in-game import limit")
+        (lists / "bist-all.txt").write_bytes(encoded.encode("ascii"))
+        (lists / "AutoData.lua").write_bytes(encode_store(store, len(records), len(records)).encode("ascii"))
         (ADDON / "GuildData.lua").write_bytes(snapshot)
         archive.replace(ROOT / "BISt.zip")
     print(f"Built BISt.zip with {len(records)} verified lists.")

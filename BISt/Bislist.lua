@@ -298,7 +298,7 @@ local function drawSpecData()
         header = header .. " - ошибка списка"
     end
     local checked = stamp and ("Проверено " .. stamp:gsub("^(%d%d%d%d)%-(%d%d)%-(%d%d)", "%3.%2.%1")) or "Ещё нет данных"
-    statusText:SetText(header .. "\n" .. checked)
+    statusText:SetText(header .. "   /   " .. checked)
     local slots = BISt_bislists[class_name]
         and BISt_bislists[class_name][spec_name]
         and BISt_bislists[class_name][spec_name][phase_name]
@@ -308,7 +308,7 @@ local function drawSpecData()
         elseif phase_name == "Budget" and stamp then
             emptyText:SetText("У источника нет бюджетного комплекта для этого спека.")
         else
-            emptyText:SetText("Нажми «Импорт JSON» или «Обновить».")
+            emptyText:SetText("Нажми «Импорт» или «Обновить».")
         end
         emptyText:Show()
         content:SetHeight(1)
@@ -573,22 +573,24 @@ local function buildWindow()
 
     -- footer
     local footer = CreateFrame("Frame", nil, f)
-    footer:SetPoint("BOTTOMLEFT", 2, 2); footer:SetPoint("BOTTOMRIGHT", -2, 2); footer:SetHeight(32)
+    footer:SetPoint("BOTTOMLEFT", 2, 2); footer:SetPoint("BOTTOMRIGHT", -2, 2); footer:SetHeight(54)
     local ftop = footer:CreateTexture(nil, "BORDER")
     W.color(ftop, "SetColorTexture", C.border)
     ftop:SetPoint("TOPLEFT"); ftop:SetPoint("TOPRIGHT"); ftop:SetHeight(1)
     statusText = W.text(footer, 11, C.textMuted)
-    statusText:SetPoint("LEFT", 12, 0)
-    local updateButton = W.button(footer, "Обновить", 92, 22)
-    updateButton:SetPoint("RIGHT", -28, 0)
-    local importButton = W.button(footer, "Импорт JSON", 98, 22)
+    statusText:SetPoint("TOPLEFT", 12, -6)
+    statusText:SetPoint("TOPRIGHT", -12, -6)
+    statusText:SetJustifyH("LEFT")
+    local helpButton = W.button(footer, "Как обновить списки?", 184, 24)
+    helpButton:SetPoint("BOTTOMLEFT", 10, 5)
+    helpButton:SetScript("OnClick", function() BIStAddon:openUpdateHelp(f) end)
+    local updateButton = W.button(footer, "Обновить", 104, 24)
+    updateButton:SetPoint("BOTTOMRIGHT", -28, 5)
+    local importButton = W.button(footer, "Импорт", 104, 24)
     importButton:SetPoint("RIGHT", updateButton, "LEFT", -5, 0)
     importButton:SetScript("OnClick", function()
         BIStAddon:openJSONImport(f)
     end)
-    statusText:SetPoint("RIGHT", importButton, "LEFT", -5, 0)
-    statusText:SetJustifyH("LEFT")
-    if updateButton.SetMotionScriptsWhileDisabled then updateButton:SetMotionScriptsWhileDisabled(true) end
     f.refreshUpdateButton = function()
         local available = BIStAddon:hasWindowUpdate()
         updateButton:SetEnabled(available)
@@ -599,8 +601,6 @@ local function buildWindow()
     updateButton:SetScript("OnClick", function()
         BIStAddon:forceUpdate()
     end)
-    updateButton:HookScript("OnEnter", BIStAddon.showHelperTooltip)
-    updateButton:HookScript("OnLeave", BIStAddon.hideHelperTooltip)
     -- Pin the frame to its current top-left corner so vertical sizing keeps the
     -- top edge fixed (a CENTER-anchored frame would resize from the middle).
     local function anchorTopLeft()
@@ -611,7 +611,7 @@ local function buildWindow()
     end
 
     local grip = CreateFrame("Button", nil, footer)
-    grip:SetSize(16, 16); grip:SetPoint("RIGHT", -6, 0)
+    grip:SetSize(16, 16); grip:SetPoint("BOTTOMRIGHT", -6, 5)
     local gripTex = grip:CreateTexture(nil, "ARTWORK")
     gripTex:SetSize(12, 12); gripTex:SetPoint("CENTER")
     gripTex:SetTexture("Interface\\AddOns\\BISt\\icons\\grip.tga")
@@ -668,7 +668,6 @@ function BIStAddon:closeMainFrame()
     if BIStAddon.closeSettings then BIStAddon:closeSettings() end
     if main_frame then
         main_frame:StopMovingOrSizing()
-        BIStAddon.hideHelperTooltip()
         saveWindow()
         main_frame:Hide()
     end

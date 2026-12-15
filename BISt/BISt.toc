@@ -4,7 +4,7 @@
 ## Notes: Forever BiS lists and item tooltips with updates for all specs.
 ## Author: Hellixoid
 ## Author: Dweem
-## Version: 2.0.1
+## Version: 2.1.0
 ## SavedVariables: BIStDB
 ## SavedVariablesPerCharacter: BIStCharDB
 ## Category: Equipment
@@ -39,6 +39,7 @@ Spec.lua
 GuildData.lua
 AutoData.lua
 LiveLists.lua
+lib\BIStInflate.lua
 JsonImport.lua
 Bislist.lua
 Settings.lua

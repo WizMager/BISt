@@ -6,20 +6,18 @@ from http.client import HTTPException
 import logging
 import os
 from pathlib import Path
-import re
 import subprocess
 import sys
 import tempfile
 import time
 from urllib.error import URLError
 
-from sources import download, list_targets, pack_sets
+from sources import download, list_targets
+from snapshot import ENTRY, TABLES, encode_store, pack_snapshot, store_result
 
 
 ADDON = Path(__file__).resolve().parents[1]
 GAME = ADDON.parents[2]
-TABLES = ("BIStAuto", "BIStChecks", "BIStReceipts")
-ENTRY = re.compile(r'^(BIStAuto|BIStChecks|BIStReceipts)\["([a-zA-Z0-9 |.-]+)"\] = "([a-zA-Z0-9 |:;,./=-]+)"$')
 LOGGER = logging.getLogger("BISt")
 
 
@@ -52,22 +50,10 @@ def replace_file(temp, path):
             time.sleep(0.1)
 
 
-def encode_store(store):
-    lines = []
-    for name in TABLES:
-        lines.append(name + " = {}")
-        for key, value in sorted(store[name].items()):
-            line = f'{name}["{key}"] = "{value}"'
-            if not ENTRY.fullmatch(line):
-                raise ValueError("Invalid snapshot encoding")
-            lines.append(line)
-    return "\n".join(lines) + "\n"
-
-
 def publish(path, text):
     temp = None
     try:
-        with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False, encoding="ascii") as output:
+        with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False, encoding="ascii", newline="\n") as output:
             temp = Path(output.name)
             output.write(text)
         replace_file(temp, path)
@@ -80,7 +66,7 @@ def fetch_result(source, cls, spec, fetch=download):
     try:
         rows = fetch(source, cls, spec)
         stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
-        return "ok", stamp + "|" + pack_sets(rows)
+        return "ok", pack_snapshot(stamp, rows)
     except (OSError, URLError, HTTPException) as exc:
         LOGGER.warning("%s %s %s: %s", source, cls, spec, exc)
         return "network", ""
@@ -94,23 +80,15 @@ def update_once(addon, fetch=fetch_result):
     late = addon.parent / "BISt_Data" / "FreshData.lua"
     store = read_store(early)
     targets = list_targets()
-    token = f"manual|{time.time_ns()}"
     count = 0
     with ThreadPoolExecutor(max_workers=4) as pool:
         jobs = {pool.submit(fetch, *target): target for target in targets}
         for job in as_completed(jobs):
             status, snapshot = job.result()
-            target = "|".join(jobs[job]) + "|"
-            key = target + "Sets"
-            store["BIStChecks"][key] = status
+            store_result(store, jobs[job], status, snapshot)
             if status == "ok":
-                store["BIStAuto"][key] = snapshot
-                for legacy in ("P1", "Budget"):
-                    store["BIStAuto"].pop(target + legacy, None)
-                    store["BIStChecks"].pop(target + legacy, None)
                 count += 1
-    store["BIStReceipts"] = {token: f"{count} of {len(targets)}"}
-    snapshot = encode_store(store)
+    snapshot = encode_store(store, count, len(targets))
     publish(late, snapshot)
     publish(early, snapshot)
     # WoW executes each optional module only once between UI reloads.

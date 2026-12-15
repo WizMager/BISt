@@ -82,7 +82,7 @@ local function decode(payload, phase, partial)
     return stamp, slots
 end
 
-local function replaceRanks(items, cls, spec, slots)
+local function clearRanks(items, cls, spec)
     for id, entries in pairs(items) do
         for i = #entries, 1, -1 do
             if entries[i].class_name == cls and entries[i].spec_name == spec then
@@ -91,6 +91,9 @@ local function replaceRanks(items, cls, spec, slots)
         end
         if #entries == 0 then items[id] = nil end
     end
+end
+
+local function addRanks(items, cls, spec, slots)
     local added = {}
     for _, slot in ipairs(slots) do
         for rank, id in ipairs(slot) do
@@ -145,40 +148,42 @@ local function decodeSnapshot(payload, phase)
     if #options > 0 then return stamp, lists, options end
 end
 
-local function snapshotTarget(key)
+local function snapshotTarget(key, datasets)
     if type(key) ~= "string" then return end
     local src, cls, spec, phase = key:match("^(%a+)|([%a ]+)|([%a ]+)|([%w]+)$")
     if phase ~= "Sets" and not BISt_phase_labels[phase] then return end
-    local dataset = addon.datasets[src]
+    local dataset = (datasets or addon.datasets)[src]
     local phases = dataset and dataset.lists[cls] and dataset.lists[cls][spec]
     return phases, dataset, cls, spec, phase
 end
 
-local function applySnapshot(key, payload)
-    local phases, dataset, cls, spec, phase = snapshotTarget(key)
+local function applySnapshot(key, payload, batch)
+    local phases, dataset, cls, spec, phase = snapshotTarget(key, batch and batch.datasets)
     if not phases or type(payload) ~= "string" then return false end
     local stamp, slots, options = decodeSnapshot(payload, phase)
     if not slots then return false end
     local target = cls .. "|" .. spec
     if options then
-        local previous = dataset.catalogs[target] or {{value="P1"}, {value="Budget"}}
+        local previous = dataset.catalogs[target] or (batch and {}) or {{value="P1"}, {value="Budget"}}
         for _, opt in ipairs(previous) do
             phases[opt.value] = nil
-            replaceRanks(dataset.items[opt.group or opt.value], cls, spec, {})
+            clearRanks(dataset.items[opt.group or opt.value], cls, spec)
         end
         dataset.catalogs[target] = options
         for _, opt in ipairs(options) do
             local outfit = slots[opt.value]
             phases[opt.value] = #outfit > 0 and outfit or nil
             dataset.items[opt.group] = dataset.items[opt.group] or {}
-            replaceRanks(dataset.items[opt.group], cls, spec, outfit)
+            addRanks(dataset.items[opt.group], cls, spec, outfit)
         end
     else
         if dataset.catalogs[target] then return false end
         phases[phase] = #slots > 0 and slots or nil
-        replaceRanks(dataset.items[phase], cls, spec, slots)
+        clearRanks(dataset.items[phase], cls, spec)
+        addRanks(dataset.items[phase], cls, spec, slots)
     end
-    addon.liveDates[key] = stamp
+    local dates = batch and batch.dates or addon.liveDates
+    dates[key] = stamp
     return true
 end
 
@@ -198,7 +203,7 @@ local function importPublished(records, acceptEqual)
     return changed
 end
 
-local function prepareJSON(record, incoming)
+local function prepareJSON(record, incoming, batch, checkpoint)
     local clsIndex, specIndex
     for i, cls in ipairs(BISt_classes) do
         if cls.name == record.class then
@@ -213,7 +218,7 @@ local function prepareJSON(record, incoming)
     if not catalog then
         local target = record.class .. "|" .. record.spec
         if addon.datasets.wh.catalogs[target] or addon.datasets.wowtbc.catalogs[target] then
-            return false, "В этом файле нет вкладок. Скопируй свежий JSON по ссылке выше."
+            return false, "В этом файле нет вкладок. Скопируй свежую строку по ссылке выше."
         end
     end
     local stamp = record.checked
@@ -227,37 +232,63 @@ local function prepareJSON(record, incoming)
         return false, "Некорректная дата списка."
     end
     for _, src in ipairs({"wh","wowtbc"}) do
+        if checkpoint then checkpoint() end
         for _, phase in ipairs(catalog and {"Sets"} or BISt_phases) do
             local value = record[phase == "Budget" and src .. "budget" or src]
             if value then
                 local key = table.concat({src, record.class, record.spec, phase}, "|")
                 local payload = stamp .. "|" .. value
-                if not decodeSnapshot(payload, phase) then return false, "Некорректный список предметов: " .. src end
-                if not addon.liveDates[key] or stamp >= addon.liveDates[key] then incoming[key] = payload end
+                local newer = addon.liveDates[key] and addon.liveDates[key] > stamp
+                if not batch or newer then
+                    if not decodeSnapshot(payload, phase) then return false, "Некорректный список предметов: " .. src end
+                end
+                if not newer then incoming[key] = payload end
+                if batch then
+                    local chosen = newer and BIStDB.downloadedLists[key] or payload
+                    if not applySnapshot(key, chosen, batch) then return false, "Некорректный список предметов: " .. src end
+                end
             end
         end
     end
     return true, clsIndex, specIndex
 end
 
-function addon:applyJSONRecords(records, full)
+function addon:applyJSONRecords(records, full, checkpoint)
     if full then
         local expected = 0
         for _, cls in ipairs(BISt_classes) do expected = expected + #cls.specs end
         if #records ~= expected then return false, "В общем файле должны быть все специализации." end
     end
+    -- Build all v3 indexes off-screen. Cancelling between frames discards the
+    -- batch without touching live tooltips, the window or SavedVariables.
+    local batch
+    if full and records[1].format == "BISt-3" then
+        batch = {datasets=self.newDatasets(), dates={}}
+    end
     local incoming, seen = {}, {}
     local clsIndex, specIndex
-    for _, record in ipairs(records) do
+    for index, record in ipairs(records) do
+        if record.format ~= records[1].format then return false, "Разные версии формата в одном файле." end
+        if checkpoint then checkpoint("Проверка списков  " .. index .. " / " .. #records) end
         local key = record.class .. "|" .. record.spec
         if seen[key] then return false, "Специализация повторяется: " .. record.spec end
         seen[key] = true
-        local ok, cls, spec = prepareJSON(record, incoming)
+        local ok, cls, spec = prepareJSON(record, incoming, batch, checkpoint)
         if not ok then return false, cls end
         clsIndex, specIndex = cls, spec
     end
     -- All records must pass validation before any saved lists or ranks change.
-    local changed = importPublished(incoming, true)
+    local changed = 0
+    if batch then
+        local saved = BIStDB.downloadedLists
+        for key, payload in pairs(incoming) do
+            if saved[key] ~= payload then changed = changed + 1 end
+            saved[key] = payload
+        end
+        self.datasets, self.liveDates = batch.datasets, batch.dates
+    else
+        changed = importPublished(incoming, true)
+    end
     for key in pairs(incoming) do if BIStChecks then BIStChecks[key] = nil end end
     if not full then
         self.db.char.class_index, self.db.char.spec_index, self.db.char.phase_index = clsIndex, specIndex, 1
@@ -285,7 +316,7 @@ local function importHelperData(requested)
         if changed > 0 then
             text = "Обновлено списков: " .. changed .. "."
         elseif not next(BIStAuto or {}) and not token then
-            text = "Скачанных списков пока нет. Запусти BISt Update.cmd или воспользуйся импортом JSON."
+            text = "Скачанных списков пока нет. Запусти BISt Update.cmd или нажми «Импорт»."
         else
             text = "Более свежих списков в файле нет."
         end
@@ -335,7 +366,7 @@ function addon:checkWindowLists()
     end
     if not checked then
         -- Without a fresh read the button still reflects the last known lists.
-        self.windowCheckHint = "Показан результат последней проверки. Если после неё помощник скачал новые списки, введи /reload, чтобы применить их."
+        self.windowCheckHint = "Если помощник скачал списки после последней проверки, введи /reload, чтобы применить их."
     end
     pendingDates = {}
     for key, payload in pairs(BIStAuto or {}) do

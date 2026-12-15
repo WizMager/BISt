@@ -1,16 +1,20 @@
 BIStAddon = BIStAddon or {}
 
 local sources = { wh = "wh", wowtbc = "wowtbc" }
-BIStAddon.datasets = {}
-for key in pairs(sources) do
-    local dataset = { lists = {}, items = { P1 = {}, Budget = {} }, catalogs = {} }
-    for _, class in ipairs(BISt_classes) do
-        local specs = {}
-        for _, spec in ipairs(class.specs) do specs[spec] = {} end
-        dataset.lists[class.name] = specs
+function BIStAddon.newDatasets()
+    local datasets = {}
+    for key in pairs(sources) do
+        local dataset = { lists = {}, items = { P1 = {}, Budget = {} }, catalogs = {} }
+        for _, class in ipairs(BISt_classes) do
+            local specs = {}
+            for _, spec in ipairs(class.specs) do specs[spec] = {} end
+            dataset.lists[class.name] = specs
+        end
+        datasets[key] = dataset
     end
-    BIStAddon.datasets[key] = dataset
+    return datasets
 end
+BIStAddon.datasets = BIStAddon.newDatasets()
 
 BISt_source_to_name = {
     ["wh"] = "Wowhead",
