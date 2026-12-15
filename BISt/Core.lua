@@ -1,5 +1,5 @@
 BIStAddon = BIStAddon or {}
-BIStAddon.AddonNameAndVersion = "BISt 2.0.0"
+BIStAddon.AddonNameAndVersion = "BISt 2.0.1"
 
 BISt_char_equipment = {}
 
@@ -34,11 +34,11 @@ local initialized = false
 local function init()
     if initialized then return end
     initialized = true
+    BIStAddon:initSpec()
     BIStAddon:initDb()
     createEquipmentWatcher()
     BIStAddon:initConfig()
     BIStAddon:addMapIcon()
-    BIStAddon:initSpec()
     BIStAddon:initBislists()
     BIStAddon:initBISt()
     BIStAddon:loadFreshLists()
