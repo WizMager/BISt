@@ -46,17 +46,19 @@ def step(seconds):
             for client in clients:
                 if channel == b"BN":
                     if target == client.globals().account:
-                        client.eval(b"receive")(who[0], msg, channel)
+                        client.eval(b"receive")(who[0] * (-1 if target < 0 else 1), msg, channel)
                     continue
-                if target and target != client.globals().identity + b"-Server":
+                if target and target != client.globals().whisperName:
                     continue
                 client.eval(b"receive")(who, msg, channel)
 
 
-def client(name, fresh=False, raw=False):
+def client(name, fresh=False, raw=False, forever=False, split=False):
     lua = LuaRuntime(encoding=None)
     g = lua.globals()
     g.identity = name.encode()
+    g.whisperName = g.identity if forever else g.identity+b"-Server"
+    g.forever, g.split = forever, split
     g.clock = lambda: now
     g.outgoing = send
     g.zipBytes = lambda body, method: zlib.compress(body)
@@ -79,23 +81,29 @@ def client(name, fresh=False, raw=False):
         function IsInGroup(k) return k==group end
         function IsInRaid(k) return raid end
         account=identity:byte(1)
-        WOW_PROJECT_ID=12
+        WOW_PROJECT_ID=forever and 18 or 12
         bn={}
         BNGetNumFriends=function() return #bn end
         C_BattleNet={
             GetFriendNumGameAccounts=function() return 1 end,
             GetFriendGameAccountInfo=function(i)
-                return {isOnline=true,clientProgram="WoW",wowProjectID=project or 12,
-                    gameAccountID=bn[i]:byte(1),characterName=bn[i],realmName="Other Realm"}
+                return {isOnline=true,clientProgram="WoW",wowProjectID=project or WOW_PROJECT_ID,
+                    gameAccountID=bn[i]:byte(1),characterName=bn[i],realmName=forever and "" or "Other Realm"}
             end,
             SendGameData=function(id,tag,message) return outgoing(identity,tag,message,"BN",id) end
         }
         IsInGuild=function() return guild~=nil end
-        GetRealmName=function() return "Server" end
+        GetRealmName=function() return forever and "" or "Server" end
+        GetNormalizedRealmName=GetRealmName
         GetGuildInfo=function() return guild end
         InCombatLockdown=function() return combat end
         UnitGUID=function() return identity end
-        UnitName=function() return identity end
+        UnitName=function()
+            if forever then return identity:match("^(%S+) (.+)$") end
+            return identity
+        end
+        UnitFullName=UnitName
+        if not split then GetUnitName=function() return identity end end
         friends = {}
         C_FriendList = {
             GetNumFriends=function() return #friends end,
@@ -198,8 +206,89 @@ def pair(a,b):
     b.execute(b"a:answerSync(true)")
 
 
+def test_forever_names():
+    for ch, init in [(b"GUILD", b""), (b"PARTY", b"guild=nil group=1"),
+                     (b"RAID", b"guild=nil group=1 raid=true"),
+                     (b"WHISPER", b"guild=nil friends={other}"),
+                     (b"BN", b"guild=nil bn={other}")]:
+        reset()
+        a=client("Mage North", True, forever=True)
+        b=client("Mage South" if ch!=b"BN" else "Zen South",forever=True,split=True)
+        for c,other in ((a,b),(b,a)):
+            c.globals().other=other.globals().identity
+            c.execute(init)
+        start(a)
+        step(2)
+        assert a.eval(b"active and #active.list")==1, (ch,log(a),log(b))
+        assert a.eval(b"active.list[1].name")==b.globals().identity
+        assert counts[b"P"]==1, (ch,counts)
+        select(a,b)
+        b.execute(b"a:answerSync(true)")
+        step(45)
+        assert version(a)==version(b) and counts[b"K"]==2, (ch,log(a),log(b))
+        assert {t[1] for t in traffic}=={ch}
+    reset()
+    a=client("Иван Первый",True,forever=True)
+    b=client("Иван Второй",forever=True)
+    for c in (a,b):
+        c.execute(b"group=1")
+    start(a,b)
+    step(2)
+    for c in (a,b):
+        assert c.eval(b"#active.list")==1
+        assert c.eval(b"active.list[1].channels.GUILD==active.list[1].channels.PARTY")
+        c.execute(b'a:syncCommand("log")')
+        assert "ECHO F / GUILD" in log(c) and "ECHO F / PARTY" in log(c)
+    select(a,b)
+    b.execute(b"a:answerSync(true)")
+    step(45)
+    assert version(a)==version(b) and counts[b"K"]==2
+    print("Forever project 18, no realm, surnames, five routes, simultaneous guild and party")
+
+
 def run():
     global drop, corrupt
+    test_forever_names()
+    reset()
+    a,b=client("A",True),client("B")
+    for c in (a,b):
+        c.execute(b'''
+            guild=nil
+            account=-account
+            bn={identity=="A" and "B" or "A"}
+            C_BattleNet.GetFriendAccountInfo=function(i)
+                local g=C_BattleNet.GetFriendGameAccountInfo(i,1)
+                g.gameAccountID=-g.gameAccountID
+                return {gameAccountInfo=g}
+            end
+            C_BattleNet.GetFriendNumGameAccounts=function() return 0 end
+        ''')
+    pair(a,b)
+    step(40)
+    assert version(a)==version(b) and counts[b"K"]==2, (log(a),log(b))
+    reset()
+    a,b=client("A", True), client("B")
+    start(a,b)
+    step(3)
+    for c in (a,b):
+        c.execute(b'a:syncCommand("log")')
+        assert c.eval(b'#active.list')==1 and "RX F / GUILD" in log(c) and "TX P / GUILD" in log(c),log(c)
+    select(a,b)
+    b.execute(b"a:answerSync(true)")
+    step(40)
+    assert version(a)==version(b) and counts[b"K"]==2
+    reset()
+    a=client("A")
+    start(a)
+    step(1)
+    a.execute(b'''
+        receive("B","P "..active.token.." invalid","GUILD")
+        receive("B","F 1234","GUILD")
+        a:syncCommand("log")
+    ''')
+    assert a.eval(b"#active.list")==0 and "RX P / GUILD" in log(a)
+    assert "P / format" in log(a) and "RX / format" in log(a) and "ECHO F" in log(a)
+    print("Main Battle.net presence, signed account IDs and simultaneous guild searches")
     for gap in (1, 9, 30, 59, 70):
         for first in (0,1):
             reset()

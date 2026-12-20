@@ -3,6 +3,7 @@
 -- and D chunks. K acknowledges verified data. X cancels the session.
 local addon, L = BIStAddon, BIStAddon.L
 local prefix, chunk, maxBody = "BIStSync2", 200, 65536
+local forever = WOW_PROJECT_ID == (WOW_PROJECT_FOREVER or 18)
 local keys = {}
 for _, class in ipairs(BISt_classes) do
     for _, spec in ipairs(class.specs) do
@@ -16,7 +17,8 @@ local function guildID()
     if not IsInGuild or not IsInGuild() then return end
     local name, _, _, realm = GetGuildInfo("player")
     if name and name ~= "" then
-        return name .. "-" .. (realm and realm ~= "" and realm or GetRealmName())
+        if forever then return name end
+        return name .. "-" .. (realm and realm ~= "" and realm or GetRealmName() or "")
     end
 end
 
@@ -38,6 +40,11 @@ local function log(text, debugOnly)
     history[#history+1] = ("+%.1fs  %s"):format(elapsed, text)
     if #history > 70 then table.remove(history, 1) end
     if verbose or not debugOnly then chat(text) end
+end
+
+-- Count only messages for our prefix. Do not retain wire data or account IDs.
+local function trace(text)
+    if session or verbose then log(text,true) end
 end
 
 local function show(text, announce)
@@ -72,13 +79,33 @@ local function readable(v)
     return not issecretvalue or not issecretvalue(v)
 end
 
--- Keep the realm in the identity even when WoW omits it for a local whisper.
+-- Forever has no realm suffix. Chat and friend lists use "First Last".
+-- Keep both names for identity checks and for WHISPER targets.
 local function fullName(name, realm)
     if not readable(name) or not readable(realm) or type(name) ~= "string" or name == "" then return end
+    if forever then
+        name = name:gsub("%-$", ""):gsub("^([^%s%-]+)%-([^%s%-]+)$", "%1 %2")
+        if name ~= "" then return name end
+        return
+    end
     local character, suffix = name:match("^([^-]+)%-(.+)$")
-    realm = suffix or (realm ~= "" and realm) or (GetNormalizedRealmName and GetNormalizedRealmName()) or GetRealmName()
-    if not readable(realm) or not realm or realm == "" then return end
+    realm = suffix or (realm ~= "" and realm) or (GetNormalizedRealmName and GetNormalizedRealmName())
+    if not readable(realm) then return end
+    if not realm or realm == "" then realm = GetRealmName() end
+    if not readable(realm) then return end
+    if not realm or realm == "" then return name end
     return (character or name).."-"..realm:gsub("%s+", "")
+end
+
+local function playerName()
+    if not forever then return fullName(UnitName("player")) end
+    local name = GetUnitName and fullName(GetUnitName("player"))
+    if name and name:find(" ", 1, true) then return name end
+    local first, last = (UnitFullName or UnitName)("player")
+    if readable(first) and readable(last) and first and last and last ~= "" and not first:find(" ", 1, true) then
+        return first.." "..last
+    end
+    return name or fullName(first)
 end
 
 local function channel(key)
@@ -119,19 +146,27 @@ local function destinations(friends)
         end
     end
     local bn = C_BattleNet
-    if BNGetNumFriends and bn and bn.GetFriendNumGameAccounts and bn.GetFriendGameAccountInfo then
+    if BNGetNumFriends and bn then
+        local function addGame(game)
+            if not game or not readable(game.clientProgram) or game.clientProgram ~= (BNET_CLIENT_WOW or "WoW")
+                or not readable(game.isOnline) or not game.isOnline
+                or not readable(game.isAppearOffline) or game.isAppearOffline
+                or not readable(game.wowProjectID) or (game.wowProjectID and game.wowProjectID ~= WOW_PROJECT_ID)
+                or not readable(game.gameAccountID) or not readable(game.realmName) then return end
+            local account = game.gameAccountID
+            if bn.SendGameData and type(account) == "number" and account ~= 0 then
+                add(game.characterName, true, game.realmName, account)
+            elseif game.realmName and game.realmName == GetRealmName() then
+                add(game.characterName, true, game.realmName)
+            end
+        end
         for i=1,(BNGetNumFriends() or 0) do
-            for j=1,(bn.GetFriendNumGameAccounts(i) or 0) do
-                local game = bn.GetFriendGameAccountInfo(i,j)
-                if game and readable(game.clientProgram) and game.clientProgram == "WoW"
-                    and readable(game.isAppearOffline) and not game.isAppearOffline
-                    and readable(game.wowProjectID) and (not game.wowProjectID or game.wowProjectID == WOW_PROJECT_ID)
-                    and readable(game.gameAccountID) and readable(game.realmName) then
-                    if bn.SendGameData and type(game.gameAccountID) == "number" and game.gameAccountID > 0 then
-                        add(game.characterName, game.isOnline, game.realmName, game.gameAccountID)
-                    elseif game.realmName and game.realmName == GetRealmName() then
-                        add(game.characterName, game.isOnline, game.realmName)
-                    end
+            -- The main presence can be populated even when the per-game list is empty.
+            local friend = bn.GetFriendAccountInfo and bn.GetFriendAccountInfo(i)
+            if friend then addGame(friend.gameAccountInfo) end
+            if bn.GetFriendNumGameAccounts and bn.GetFriendGameAccountInfo then
+                for j=1,(bn.GetFriendNumGameAccounts(i) or 0) do
+                    addGame(bn.GetFriendGameAccountInfo(i,j))
                 end
             end
         end
@@ -210,8 +245,8 @@ local function send(key, message, passive)
     local op = message:sub(1,1)
     if ok and (result == true or result == 0 or (Enum.SendAddonMessageResult and
         result ~= nil and result == Enum.SendAddonMessageResult.Success)) then
-        if session and not passive then session.sent = session.sent+1 end
-        if op ~= "D" and op ~= "M" and (not passive or verbose) then log("TX "..op.." / "..ch, true) end
+        if session then session.sent = session.sent+1 end
+        if op ~= "D" and op ~= "M" then trace("TX "..op.." / "..ch.." / "..#message.." B") end
         return true
     end
     local code = tostring(result)
@@ -219,7 +254,7 @@ local function send(key, message, passive)
         if value == result then code = name.." ("..code..")" break end
     end
     local reason = L.SyncError.." / "..ch.." / "..code
-    if not passive or verbose then log(reason) end
+    if not passive or verbose or session then log(reason) end
     return false, reason
 end
 
@@ -232,8 +267,9 @@ stop = function(text, cancel)
         if cancel and session.peer and not InCombatLockdown() then packet("X") end
         log(("%s  TX %d / RX %d"):format(addon.AddonNameAndVersion or "BISt", session.sent, session.received), true)
     end
+    log(text)
     session, current, rx = nil, nil, nil
-    show(text, true)
+    show(text)
     redraw()
     local untilTime = GetTime()+12
     frame:SetScript("OnUpdate", function(self)
@@ -265,20 +301,20 @@ end
 -- Respond only to a probe on an allowed channel. A reply contains a
 -- character identifier, version and date range, never a gear list.
 local function probe(key, name, token, now)
-    if session and session.mode ~= "search" or addon:isImportBusy() then return end
-    if not available(key, name) then return end
+    if session and session.mode ~= "search" or addon:isImportBusy() then return trace("F / "..L.SyncBusy) end
+    if not available(key, name) then return trace("F / "..channel(key).." / "..L.SyncOff) end
     for id, item in pairs(offered) do if item.untilTime < now then offered[id] = nil end end
     local id = name.."|"..tostring(key)
     if offered[id] and now < offered[id].at+4 then return end
     local first, last = "999999999999", "000000000000"
     for _, k in ipairs(keys) do
         local stamp = addon.liveDates[k]
-        if not stamp then return end
+        if not stamp then return trace("F / "..L.SyncCatalog.." / "..k) end
         local when = compact(stamp)
         if when < first then first = when end
         if when > last then last = when end
     end
-    local version = (addon.AddonNameAndVersion or ""):match("%d+%.%d+%.%d+") or "2.6.0"
+    local version = (addon.AddonNameAndVersion or ""):match("%d+%.%d+%.%d+") or "2.6.2"
     if send(key, table.concat({"P",token,playerID,first,last,version}," "), true) then
         offered[id] = {token=token, at=now, untilTime=now+130, guild=guildID()}
     end
@@ -289,12 +325,12 @@ local function priority(key)
 end
 
 local function found(key, name, args)
-    if not session.probed[key] then return end
+    if not session.probed[key] then return trace("P / unexpected channel") end
     local id, first, last, version = args:match("^(%x+) (%d+) (%d+) (%d+%.%d+%.%d+)$")
-    if not id or #id ~= 8 or id == playerID or not expand(first) or not expand(last) or first>last
-        or #version>16 or not available(key,name) then return end
-    session.received = session.received+1
-    log("RX P / "..channel(key).." / "..name.." / "..version,true)
+    if not id or #id ~= 8 or #version>16 then return trace("P / format / "..#args.." B") end
+    if id == playerID then return trace("P / duplicate ID") end
+    if not expand(first) or not expand(last) or first>last then return trace("P / "..L.BadDate) end
+    if not available(key,name) then return trace("P / "..L.SyncOff) end
     local peer = session.players[id]
     if not peer then
         if #session.list >= 500 then return end
@@ -643,10 +679,12 @@ local function onEvent(_,event,tag,message,ch,sender)
         if session then stop(L.SyncCombat) end
         return
     end
-    if not readable(tag) or not readable(message) or not readable(ch) or not readable(sender)
-        or tag~=prefix or type(message)~="string" or #message>250 or InCombatLockdown() then return end
+    if not readable(tag) or tag~=prefix then return end
+    if not readable(message) or not readable(ch) or not readable(sender) then return trace("RX / restricted") end
+    if type(message)~="string" or #message>250 then return trace("RX / invalid length") end
+    if InCombatLockdown() then return trace("RX / "..L.SyncCombat) end
     local op, token, args = message:match("^(%u) (%x+) ?(.*)$")
-    if not token or #token~=8 then return end
+    if not token or #token~=8 then return trace("RX / format / "..#message.." B") end
     if op~="F" and op~="I" and (not session or token~=session.token) then return end
     local key, name
     if event=="BN_CHAT_MSG_ADDON" then
@@ -658,7 +696,14 @@ local function onEvent(_,event,tag,message,ch,sender)
         name=fullName(sender)
         if ch=="WHISPER" then key=name elseif public[ch] then key=ch end
     end
-    if not key or not name or name==me then return end
+    if not name then return trace("RX "..op.." / "..event.." / missing sender / "..tostring(ch)) end
+    if not key then return trace("RX "..op.." / "..event.." / unknown channel / "..tostring(ch)) end
+    if name==me then
+        if op=="F" then trace("ECHO F / "..channel(key)) end
+        return
+    end
+    if session then session.received = session.received+1 end
+    if op~="M" and op~="D" then trace("RX "..op.." / "..channel(key).." / "..name) end
     local now = GetTime()
     if op=="F" then return probe(key,name,token,now) end
     if op=="I" then return invite(key,name,token,args,now) end
@@ -667,8 +712,6 @@ local function onEvent(_,event,tag,message,ch,sender)
         return
     end
     if key~=session.peer.key or name~=session.peer.name then return end
-    session.received = session.received+1
-    if op~="M" and op~="D" then log("RX "..op.." / "..channel(key).." / "..name,true) end
     if op=="X" then return stop(name.." / "..L.SyncStop) end
     if session.mode=="waiting" then
         if op=="Y" then transfer()
@@ -685,7 +728,7 @@ function addon:initGuildSync()
         registered = result == true or result == 0 or
             (C_ChatInfo.IsAddonMessagePrefixRegistered and C_ChatInfo.IsAddonMessagePrefixRegistered(prefix))
     end
-    me = fullName(UnitName("player"))
+    me = playerName()
     playerID = addon.dataChecksum(UnitGUID("player") or me)
     frame:SetScript("OnEvent",onEvent)
     frame:RegisterEvent("CHAT_MSG_ADDON")
