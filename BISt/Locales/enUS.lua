@@ -20,6 +20,7 @@ BIStAddon.translations.enUS = {
     ["SyncVerify"] = "Verifying",
     ["SyncDates"] = "Only dates changed",
     ["SyncDone"] = "Lists updated",
+    ["SyncThrottle"] = "Game rate limit reached. BISt will retry automatically.",
     ["SyncRetry"] = "Retry",
     ["SyncLost"] = "Connection lost",
     ["SyncError"] = "Send failed",

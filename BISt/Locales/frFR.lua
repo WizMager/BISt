@@ -20,6 +20,7 @@ BIStAddon.translations.frFR = {
     ["SyncVerify"] = "Vérification de",
     ["SyncDates"] = "Seules les dates changent",
     ["SyncDone"] = "Listes mises à jour",
+    ["SyncThrottle"] = "Limite d’envoi atteinte. BISt réessaiera automatiquement.",
     ["SyncRetry"] = "Nouvelle tentative",
     ["SyncLost"] = "Connexion perdue",
     ["SyncError"] = "Échec de l’envoi",

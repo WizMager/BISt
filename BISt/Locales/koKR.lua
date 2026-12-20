@@ -20,6 +20,7 @@ BIStAddon.translations.koKR = {
     ["SyncVerify"] = "확인 중",
     ["SyncDates"] = "날짜만 변경됨",
     ["SyncDone"] = "갱신한 목록",
+    ["SyncThrottle"] = "전송 제한에 도달했습니다. BISt가 자동으로 다시 시도합니다.",
     ["SyncRetry"] = "재시도",
     ["SyncLost"] = "연결 끊김",
     ["SyncError"] = "전송 실패",

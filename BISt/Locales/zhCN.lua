@@ -20,6 +20,7 @@ BIStAddon.translations.zhCN = {
     ["SyncVerify"] = "正在验证",
     ["SyncDates"] = "仅日期有变化",
     ["SyncDone"] = "已更新列表",
+    ["SyncThrottle"] = "已达到发送限制。BISt 将自动重试。",
     ["SyncRetry"] = "重试",
     ["SyncLost"] = "连接中断",
     ["SyncError"] = "发送失败",

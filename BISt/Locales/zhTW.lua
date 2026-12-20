@@ -20,6 +20,7 @@ BIStAddon.translations.zhTW = {
     ["SyncVerify"] = "正在驗證",
     ["SyncDates"] = "僅日期有變化",
     ["SyncDone"] = "已更新清單",
+    ["SyncThrottle"] = "已達到傳送限制。BISt 將自動重試。",
     ["SyncRetry"] = "重試",
     ["SyncLost"] = "連線中斷",
     ["SyncError"] = "傳送失敗",

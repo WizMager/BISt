@@ -68,7 +68,7 @@ def client(name, fresh=False, raw=False, forever=False, split=False):
         date, GetServerTime = os.date, function() return 1800000000 end
         GetTime = clock
         debugprofilestop = function() return os.clock()*1000 end
-        Enum = {CompressionMethod={Zlib=1}}
+        Enum = {CompressionMethod={Zlib=1},SendAddonMessageResult={Success=0,AddonMessageThrottle=3}}
         C_EncodingUtil = {CompressString=zipBytes, EncodeBase64=encode64, DecodeBase64=decode64}
         C_ChatInfo = {
             RegisterAddonMessagePrefix=function() return 0 end,
@@ -246,8 +246,73 @@ def test_forever_names():
     print("Forever project 18, no realm, surnames, five routes, simultaneous guild and party")
 
 
+def test_throttle():
+    # A returning throttle code must not advance the manifest, data or ack.
+    reset()
+    sender, receiver = client("Sender One", True, forever=True), client("Reader Two",forever=True)
+    for c in (sender, receiver):
+        c.execute(b"""
+            local original=C_ChatInfo.SendAddonMessage
+            local refusals={F=1,I=1,Y=1,M=1,R=1,D=5,K=1}
+            local blocked={}
+            C_ChatInfo.SendAddonMessage=function(tag,body,...)
+                local op=body:sub(1,1)
+                if (refusals[op] or 0)>0 then
+                    refusals[op]=refusals[op]-1
+                    if blocked[op] and blocked[op]~=body then advanced=true end
+                    blocked[op]=body
+                    if op=="D" then return false,3 end
+                    return 3
+                end
+                if blocked[op] and blocked[op]~=body then advanced=true end
+                blocked[op]=nil
+                return original(tag,body,...)
+            end
+        """)
+    start(receiver)
+    step(6)
+    receiver.execute(b"a:selectSyncPeer(active.list[1])")
+    step(4)
+    sender.execute(b"a:answerSync(true)")
+    step(140)
+    for c in (sender,receiver):
+        assert not c.eval(b"advanced or a:syncRunning()"),log(c)
+        assert log(c).count("rate limit")==1 and "Send failed" not in log(c),log(c)
+    assert version(receiver)==version(sender) and counts[b"K"]==2, (log(sender),log(receiver))
+
+    # Simulate several independent network stalls in the same list. Each
+    # successful repair delivers one more new chunk before traffic stops.
+    reset()
+    sender,receiver=client("A",True),client("B")
+    def partial(name,tag,body,ch,target=None):
+        if body.startswith(b"D ") and counts[b"R"]<4 and int(body.split()[3])>counts[b"R"]:
+            return 0
+        return send(name,tag,body,ch,target)
+    sender.globals().outgoing=partial
+    pair(sender,receiver)
+    step(230)
+    assert counts[b"R"]==4 and counts[b"K"]==2, (counts,log(sender),log(receiver))
+    assert version(sender)==version(receiver)
+    assert log(receiver).count("Retry 1/2")==3,log(receiver)
+
+    reset()
+    sender,receiver=client("A",True),client("B")
+    old=version(receiver)
+    def lose_tail(name,tag,body,ch,target=None):
+        if body.startswith(b"D ") and body.split()[3]==body.split()[4]:
+            return 0
+        return send(name,tag,body,ch,target)
+    sender.globals().outgoing=lose_tail
+    pair(sender,receiver)
+    step(180)
+    assert version(receiver)==old and not receiver.eval(b"a:syncRunning()")
+    assert "Timed out" in log(receiver) and counts[b"R"]==3, log(receiver)
+    print("Rate limits during search, invitation, acceptance, manifest, data, ACK and repeated stalls")
+
+
 def run():
     global drop, corrupt
+    test_throttle()
     test_forever_names()
     reset()
     a,b=client("A",True),client("B")
@@ -352,10 +417,10 @@ def run():
     a.execute(b'guild=nil project=1 bn={"B"}')
     start(a)
     assert "No channels" in log(a),log(a)
-    a.execute(b'guild="G" C_ChatInfo.SendAddonMessage=function() return 3 end')
+    a.execute(b'guild="G" C_ChatInfo.SendAddonMessage=function() return 7 end')
     start(a)
     step(18)
-    assert "GUILD / 3" in log(a) and not a.eval(b"a:syncRunning()")
+    assert "GUILD / 7" in log(a) and not a.eval(b"a:syncRunning()")
     reset()
     a,b=client("A",True),client("B")
     start(a)
@@ -396,10 +461,22 @@ def run():
     a,b,c=client("A"),client("B"),client("C")
     old=version(c)
     a.execute(b"makeNew(true)")
+    # Model the shared ten-message allowance and one token per second.
+    budgets, refused = {}, []
+    def limited(name,tag,msg,ch,target=None):
+        last,balance=budgets.get(name,(now,10))
+        balance=min(10,balance+now-last)
+        if balance<1:
+            refused.append(now)
+            return 3
+        budgets[name]=(now,balance-1)
+        return send(name,tag,msg,ch,target)
+    a.globals().outgoing=b.globals().outgoing=limited
     pair(a,b)
     step(70)
     assert b.eval(b"a:syncRunning()")
-    step(620)
+    step(920)
+    assert not refused and counts[b"K"]==2, (counts, len(refused))
     assert len(blocks)==56 and version(a)==version(b)!=version(c)==old, (counts, log(b))
     reset()
     a,b=client("A"),client("B")

@@ -232,22 +232,44 @@ local function progress(job, direction, who, done)
     if rx.complete or job == rx then show(text) end
 end
 
+-- Discovery and transfers share one prefix, including across sessions.
+-- Leave headroom for invitations, acknowledgements and cancellation.
+local burst, refill = 7, 1.05
+local credits, sampled, blockedUntil, delay = burst, 0, 0, 0
 local function send(key, message, passive)
-    local ok, result
+    local now, op = GetTime(), message:sub(1,1)
+    credits = math.min(burst, credits + math.max(0,now-sampled)/refill)
+    sampled = now
+    local reserve = op=="F" and 2 or (op=="P" and 1 or 0)
+    local ready = math.max(blockedUntil, now + (1+reserve-credits)*refill)
+    if ready > now then return false, nil, ready end
+
+    local ok, result, wrapped
     local ch = channel(key)
     if ch == "Battle.net" then
-        ok, result = pcall(C_BattleNet.SendGameData, key, prefix, message)
+        ok, result, wrapped = pcall(C_BattleNet.SendGameData, key, prefix, message)
     elseif ch == "WHISPER" then
-        ok, result = pcall(C_ChatInfo.SendAddonMessage, prefix, message, ch, key)
+        ok, result, wrapped = pcall(C_ChatInfo.SendAddonMessage, prefix, message, ch, key)
     else
-        ok, result = pcall(C_ChatInfo.SendAddonMessage, prefix, message, ch)
+        ok, result, wrapped = pcall(C_ChatInfo.SendAddonMessage, prefix, message, ch)
     end
-    local op = message:sub(1,1)
+    if ok and type(wrapped)=="number" then result=wrapped end
     if ok and (result == true or result == 0 or (Enum.SendAddonMessageResult and
         result ~= nil and result == Enum.SendAddonMessageResult.Success)) then
+        credits, delay = credits-1, 0
         if session then session.sent = session.sent+1 end
         if op ~= "D" and op ~= "M" then trace("TX "..op.." / "..ch.." / "..#message.." B") end
         return true
+    end
+    local throttle = Enum.SendAddonMessageResult and Enum.SendAddonMessageResult.AddonMessageThrottle
+    if ok and result == (throttle or 3) then
+        delay = math.min(6, math.max(2, delay*2))
+        credits, blockedUntil = 0, now+delay
+        if session then
+            session.throttles = (session.throttles or 0)+1
+            if session.throttles==1 then log(L.SyncThrottle.." / "..ch) end
+        end
+        return false, nil, blockedUntil
     end
     local code = tostring(result)
     for name,value in pairs(Enum.SendAddonMessageResult or {}) do
@@ -262,10 +284,23 @@ local function packet(op, args)
     return send(session.peer.key, op.." "..session.token..(args and " "..args or ""))
 end
 
+-- A temporary rate limit must not consume an invitation or an acceptance.
+local function control(op, args, success)
+    local ok, reason, retryAt = packet(op, args)
+    if retryAt then
+        session.control = {op=op, args=args, success=success, at=retryAt}
+        return
+    end
+    session.control = nil
+    if not ok then return stop(reason) end
+    success()
+end
+
 stop = function(text, cancel)
     if session then
         if cancel and session.peer and not InCombatLockdown() then packet("X") end
-        log(("%s  TX %d / RX %d"):format(addon.AddonNameAndVersion or "BISt", session.sent, session.received), true)
+        log(("%s  TX %d / RX %d / throttle %d"):format(addon.AddonNameAndVersion or "BISt",
+            session.sent, session.received, session.throttles or 0), true)
     end
     log(text)
     session, current, rx = nil, nil, nil
@@ -314,7 +349,7 @@ local function probe(key, name, token, now)
         if when < first then first = when end
         if when > last then last = when end
     end
-    local version = (addon.AddonNameAndVersion or ""):match("%d+%.%d+%.%d+") or "2.6.2"
+    local version = (addon.AddonNameAndVersion or ""):match("%d+%.%d+%.%d+") or "2.6.3"
     if send(key, table.concat({"P",token,playerID,first,last,version}," "), true) then
         offered[id] = {token=token, at=now, untilTime=now+130, guild=guildID()}
     end
@@ -381,23 +416,22 @@ function addon:selectSyncPeer(peer)
     if not selected then return stop(L.SyncLost) end
     peer.key, peer.name, peer.channel = selected, peer.channels[selected], label(selected)
     session.peer, session.mode, session.deadline = peer, "waiting", GetTime()+35
-    local ok, reason = packet("I", peer.id)
-    if not ok then return stop(reason) end
     show(L.SyncWaiting.." "..peer.name.." / "..peer.channel, true)
     redraw()
+    control("I", peer.id, function() session.deadline=GetTime()+40 end)
 end
 
 local function transfer()
     local now = GetTime()
-    session.mode, session.deadline, session.nextSend = "transfer", now+900, now
-    session.tx = {page=1, wanted={}, total=0, done=0, deadline=now+35}
-    rx = {sender=session.peer.name, deadline=now+15, manifest={}, tries=0}
+    session.mode, session.deadline, session.nextSend = "transfer", now+3600, now
+    session.tx = {page=1, wanted={}, total=0, done=0, deadline=now+120}
+    rx = {sender=session.peer.name, deadline=now+30, manifest={}, tries=0}
     show(L.SyncChecking.." "..rx.sender.." / "..session.peer.channel, true)
     redraw()
 end
 
 function addon:answerSync(accept)
-    if not session or session.mode ~= "invite" then return end
+    if not session or session.mode ~= "invite" or session.control then return end
     if InCombatLockdown() then return stop(L.SyncCombat) end
     if not available(session.peer.key,session.peer.name) then return stop(L.SyncLost) end
     if not accept then
@@ -407,9 +441,8 @@ function addon:answerSync(accept)
     if self:isImportBusy() then return stop(L.SyncImport,true) end
     current = buildCatalog()
     if not current then return stop(L.SyncCatalog,true) end
-    local ok, reason = packet("Y")
-    if not ok then return stop(reason) end
-    transfer()
+    session.deadline=GetTime()+9
+    control("Y", nil, transfer)
 end
 
 local function requestMissing()
@@ -449,7 +482,7 @@ local function readManifest(now)
     else
         log(L.SyncDates)
     end
-    rx.deadline = now + 24
+    rx.deadline = now + 35
 end
 
 local function finishTransfer()
@@ -479,7 +512,9 @@ local function receivePart(args, now)
     rx.size = rx.size + #data
     if rx.size > 1024*1024 then return stop(L.SyncInvalid,true) end
     part[n], part.count, rx.parts[index] = data, part.count+1, part
-    rx.deadline = now + 24
+    -- Only a new part counts as progress. Independent stalls each get a
+    -- full retry budget and duplicates cannot keep a dead session alive.
+    rx.deadline, rx.tries = now+35, 0
     if part.count == total then
         rx.data[index], rx.parts[index] = table.concat(part), nil
         rx.done = rx.done+1
@@ -516,7 +551,7 @@ local function receive(op, args, now)
     elseif op=="Q" then
         tx.page = 1
     elseif op=="R" and #args == #keys and not args:find("[^01]") then
-        tx.deadline = now+60
+        tx.deadline = now+120
         for i = 1, #keys do
             if args:sub(i,i)=="1" and not tx.wanted[i] then
                 tx.wanted[i], tx.total = true, tx.total+1
@@ -527,8 +562,9 @@ local function receive(op, args, now)
         local digest, start, data = args:match("^(%x+) (%d+) (%x+)$")
         start = tonumber(start)
         if not start or #digest~=8 or start<1 or start>#keys or #data%20~=0 or start+#data/20-1>#keys then return end
-        rx.digest, rx.deadline = digest, now+15
+        rx.digest = digest
         for pos=1,#data,20 do
+            if not rx.manifest[start] then rx.deadline, rx.tries = now+30, 0 end
             rx.manifest[start] = data:sub(pos,pos+19)
             start = start+1
         end
@@ -543,7 +579,11 @@ end
 local function transmit(now)
     local tx = session.tx
     local function emit(op,args)
-        local ok, reason = packet(op,args)
+        local ok, reason, retryAt = packet(op,args)
+        if retryAt then
+            session.nextSend = retryAt
+            return false
+        end
         if ok then
             session.failures = 0
             return true
@@ -573,7 +613,7 @@ local function transmit(now)
         local total = math.ceil(#tx.text/chunk)
         local data = tx.text:sub((n-1)*chunk+1,n*chunk)
         if emit("D",("%d %d %d %s"):format(index,n,total,data)) then
-            tx.deadline, tx.part = now+60, n+1
+            tx.deadline, tx.part = now+120, n+1
             progress(tx, L.SyncSend, rx.sender, tx.done+n/total)
             if n==total then
                 tx.done = tx.done+1
@@ -603,7 +643,12 @@ local function search(now)
         session.nextSend = now+0.20
         local key = table.remove(session.queue,1)
         if available(key,session.allowed[key]) then
-            local ok, reason = send(key,"F "..session.token)
+            local ok, reason, retryAt = send(key,"F "..session.token)
+            if retryAt then
+                session.nextSend = retryAt
+                table.insert(session.queue,1,key)
+                return
+            end
             if ok then session.probed[key]=true else session.error=reason end
         end
     end
@@ -623,6 +668,11 @@ update = function()
         session.recheck = now+2
         if not available(session.peer.key,session.peer.name) then return stop(L.SyncLost) end
     end
+    if session.control then
+        local item = session.control
+        if now>=item.at then control(item.op,item.args,item.success) end
+        return
+    end
     if session.mode~="transfer" then return end
     local tx = session.tx
     if not rx.complete then
@@ -631,7 +681,7 @@ update = function()
             if not session then return end
         elseif now>=rx.deadline then
             if rx.tries>=2 then return stop(L.SyncTimeout.." / "..(rx.needed and L.SyncReceive or L.SyncChecking).." / "..rx.sender,true) end
-            rx.tries, rx.deadline = rx.tries+1, now+24
+            rx.tries, rx.deadline = rx.tries+1, now+35
             log(L.SyncRetry.." "..rx.tries.."/2 / "..rx.sender)
             if rx.needed then requestMissing() else rx.query=true end
         end
