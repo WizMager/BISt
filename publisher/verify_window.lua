@@ -157,7 +157,7 @@ local syncButton
 for _, widget in ipairs(frames) do
     if widget.label and widget.label.text == addon.L.SyncNow then syncButton = widget end
 end
-assert(syncButton and syncButton.enabled ~= false and not addon:syncEnabled())
+assert(syncButton and syncButton.enabled ~= false and not addon:syncRunning())
 local requested = false
 function addon:requestGuildSync() requested = true end
 syncButton:fire("OnClick")
@@ -171,22 +171,39 @@ main:Hide()
 addon:createMainFrame()
 print("Verified update help and manual guild sync button")
 addon:openSettings()
-local guildBox, friendBox
-for _, f in ipairs(frames) do
-    if f.check and f.label then
-        if f.label.text == addon.L.SyncGuild then guildBox = f end
-        if f.label.text == addon.L.SyncFriends then friendBox = f end
-    end
+addon:closeSettings()
+local chosen, accepted
+function addon:selectSyncPeer(p) chosen=p end
+function addon:answerSync(ok) accepted=ok end
+local players={mode="search", list={},channels="WoW + Battle.net"}
+for i=1,7 do
+    players.list[i]={name="Player"..i, channel="Guild", version="2.6.0", first="2026-12-17",last="2026-12-17"}
 end
-assert(guildBox and friendBox and not guildBox.checked and not friendBox.checked)
-local guild, friends
-function addon:setGuildSync(v) guild = v return v end
-function addon:setFriendSync(v) friends = v end
-guildBox:fire("OnClick")
-friendBox:fire("OnClick")
-assert(guild and friends)
-guildBox:fire("OnClick")
-assert(not guild and friends)
-friendBox:fire("OnClick")
-assert(not guild and not friends)
-print("Verified independent guild and friend checkboxes")
+local index=#frames+1
+addon:drawSync(players,"Searching")
+local function findButton(label)
+    for i=index,#frames do
+        local f=frames[i]
+        if f.kind=="Button" and f.label and f.label.text==label then return f end
+    end
+    error(label)
+end
+local request=findButton(addon.L.SyncRequest)
+request:fire("OnClick")
+assert(chosen==players.list[1])
+findButton(">"):fire("OnClick")
+request:fire("OnClick")
+assert(chosen==players.list[6])
+players.mode="waiting"
+addon:drawSync(players,"Waiting")
+assert(request.enabled==false)
+addon:drawSync(nil,"")
+assert(not frames[index]:IsShown())
+main:Hide()
+addon:drawSync({mode="invite",peer=players.list[2]},"")
+findButton(addon.L.SyncYes):fire("OnClick")
+assert(accepted)
+findButton(addon.L.SyncNo):fire("OnClick")
+assert(accepted==false)
+addon:drawSync(nil,"")
+print("Verified player selection, pagination, pending state and confirmation with closed main window")

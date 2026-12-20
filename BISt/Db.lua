@@ -74,6 +74,7 @@ function BIStAddon:initDb()
     initialSelection(char, self.playerClassName, self.playerSpecs)
 
     -- drop removed settings from older versions
+    char.syncGuild, char.syncFriends = nil, nil
     char.friendSelection, char.guildSelection, char.selectionGuild = nil, nil, nil
     char.filter_specs = nil
     char.highlight_spec = nil

@@ -104,19 +104,7 @@ local function build(mf)
             BIStAddon:refreshVisibleTooltip()
         end)
 
-    sectionLabel("SyncTitle")
-    local cbGuild
-    cbGuild = makeCheck("SyncGuild",
-        function() return BIStAddon:guildSyncEnabled() end,
-        function(v) cbGuild:SetChecked(BIStAddon:setGuildSync(v)) end)
-    local cbFriends = makeCheck("SyncFriends",
-        function() return db.syncFriends == true end,
-        function(v) BIStAddon:setFriendSync(v) end)
-    local hint = W.text(card, 11, C.textMuted, "LEFT")
-    hint:SetPoint("TOPLEFT", 16, y)
-    hint:SetWidth(288)
-    W.bind(hint, "SyncTrust")
-    card:SetHeight(-y + 54)
+    card:SetHeight(-y + 16)
 
     overlay.refresh = function()
         language:SetOptions(BIStAddon:languageOptions())
@@ -127,8 +115,6 @@ local function build(mf)
         for m, r in pairs(flRadios) do r:SetSelected(m == db.filter_mode) end
         cbMinimap:SetChecked(db.minimap_icon)
         cbTooltips:SetChecked(db.show_tooltips)
-        cbGuild:SetChecked(BIStAddon:guildSyncEnabled())
-        cbFriends:SetChecked(db.syncFriends == true)
     end
 
     mf.settingsPanel = overlay

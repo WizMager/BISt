@@ -698,6 +698,142 @@ function BIStAddon:initBislists()
     spec_index = BIStAddon.db.char.spec_index or 1
     if not SlashCmdList["BIST"] then
         SLASH_BIST1 = "/bist"
-        SlashCmdList["BIST"] = function() BIStAddon:createMainFrame() end
+        SlashCmdList["BIST"] = function(msg)
+            local cmd = (msg or ""):lower():match("^%s*(%S+)")
+            if not BIStAddon:syncCommand(cmd) then BIStAddon:createMainFrame() end
+        end
     end
+end
+
+-- The picker belongs to the main window. An invitation is independent so
+-- the recipient can answer without opening BISt.
+local picker, invitation
+local function syncCard(parent, width, height)
+    local card = CreateFrame("Frame", nil, parent, "BackdropTemplate")
+    card:SetFrameStrata("FULLSCREEN_DIALOG")
+    card:SetSize(width, height)
+    card:SetPoint("CENTER")
+    card:EnableMouse(true)
+    W.skin(card, "frame", 12)
+    return card
+end
+
+local function buildPicker()
+    local overlay = CreateFrame("Frame", nil, main_frame)
+    overlay:SetAllPoints(main_frame)
+    overlay:SetFrameStrata("DIALOG")
+    overlay:EnableMouse(true)
+    W.bg(overlay, {0,0,0,0.55})
+    local card = syncCard(overlay, 424, 372)
+    local title = W.text(card, 16, C.accent, "LEFT")
+    title:SetPoint("TOPLEFT", 15, -13)
+    W.bind(title, "SyncPlayers")
+    local state = W.text(card, 12, C.textSecond, "LEFT")
+    state:SetPoint("TOPLEFT", 15, -39)
+    state:SetWidth(394)
+    local channels = W.text(card, 11, C.textMuted, "LEFT")
+    channels:SetPoint("TOPLEFT", 15, -60)
+    channels:SetWidth(394)
+    local rows = {}
+    local page = W.text(card, 12, C.textPrimary)
+    page:SetPoint("BOTTOMLEFT", 61, 20)
+    local prev, nxt = W.button(card, nil, 36, 24), W.button(card, nil, 36, 24)
+    prev.label:SetText("<")
+    nxt.label:SetText(">")
+    prev:SetPoint("BOTTOMLEFT", 15, 14)
+    nxt:SetPoint("BOTTOMLEFT", 126, 14)
+    local cancel = W.button(card, "SyncCancel", 122, 24)
+    cancel:SetPoint("BOTTOMRIGHT", -15, 14)
+    cancel:SetScript("OnClick", function() BIStAddon:cancelSync() end)
+    for i=1,5 do
+        local row = CreateFrame("Frame", nil, card)
+        row:SetSize(394, 46)
+        row:SetPoint("TOPLEFT", 15, -82-(i-1)*49)
+        W.bg(row, C.rowAlt)
+        row.name = W.text(row, 13, C.textPrimary, "LEFT")
+        row.name:SetWidth(263)
+        row.name:SetWordWrap(false)
+        row.name:SetPoint("TOPLEFT", 7, -5)
+        row.info = W.text(row, 11, C.textMuted, "LEFT")
+        row.info:SetPoint("BOTTOMLEFT", 7, 6)
+        row.request = W.button(row, "SyncRequest", 116, 26)
+        row.request:SetPoint("RIGHT", -4, 0)
+        row.request:SetScript("OnClick", function() BIStAddon:selectSyncPeer(row.peer) end)
+        rows[i] = row
+    end
+    local active, offset = nil, 0
+    local function fill()
+        local pages = math.max(1, math.ceil(#active.list/5))
+        offset = math.max(0, math.min(offset,pages-1))
+        page:SetText((offset+1).." / "..pages)
+        prev:SetEnabled(offset>0)
+        nxt:SetEnabled(offset<pages-1)
+        for i,row in ipairs(rows) do
+            local peer = active.list[offset*5+i]
+            row.peer = peer
+            if peer then
+                row.name:SetText(peer.name.."  /  "..peer.channel)
+                local dates = peer.last
+                if peer.first ~= peer.last then dates = peer.first:sub(1,10).." - "..peer.last:sub(1,10) end
+                row.info:SetText("BISt "..peer.version.."   /   "..dates)
+                row.request:SetEnabled(active.mode=="search")
+                row:Show()
+            else row:Hide() end
+        end
+    end
+    prev:SetScript("OnClick", function() offset=offset-1 fill() end)
+    nxt:SetScript("OnClick", function() offset=offset+1 fill() end)
+    card:EnableMouseWheel(true)
+    card:SetScript("OnMouseWheel",function(_, delta) offset=offset-delta fill() end)
+    function overlay:render(s, message)
+        if active~=s then offset=0 end
+        active=s
+        state:SetText(message or "")
+        channels:SetText(s.channels)
+        fill()
+        self:Show()
+    end
+    function overlay:clear()
+        active=nil
+        for _, row in ipairs(rows) do row.peer=nil end
+        self:Hide()
+    end
+    main_frame:HookScript("OnHide",function()
+        if active and active.mode=="search" then BIStAddon:cancelSync() end
+    end)
+    return overlay
+end
+
+local function buildInvite()
+    local card = syncCard(UIParent, 392, 156)
+    local title = W.text(card, 16, C.accent)
+    title:SetPoint("TOP", 0, -14)
+    W.bind(title, "SyncInvite")
+    card.sender = W.text(card, 14, C.textPrimary)
+    card.sender:SetPoint("TOP", 0, -42)
+    card.sender:SetWidth(364)
+    local question = W.text(card, 12, C.textSecond)
+    question:SetPoint("TOP", 0, -72)
+    question:SetWidth(360)
+    W.bind(question, "SyncQuestion")
+    local yes, no = W.button(card,"SyncYes",160,26), W.button(card,"SyncNo",160,26)
+    yes:SetPoint("BOTTOMLEFT", 24, 14)
+    no:SetPoint("BOTTOMRIGHT", -24, 14)
+    yes:SetScript("OnClick",function() BIStAddon:answerSync(true) end)
+    no:SetScript("OnClick",function() BIStAddon:answerSync(false) end)
+    return card
+end
+
+function BIStAddon:drawSync(s,message)
+    if s and (s.mode=="search" or s.mode=="waiting") and main_frame then
+        W.closeDropdown()
+        picker = picker or buildPicker()
+        picker:render(s,message)
+    elseif picker and picker:IsShown() then picker:clear() end
+    if s and s.mode=="invite" then
+        W.closeDropdown()
+        invitation = invitation or buildInvite()
+        invitation.sender:SetText(s.peer.name.."  /  "..s.peer.channel)
+        invitation:Show()
+    elseif invitation then invitation:Hide() end
 end

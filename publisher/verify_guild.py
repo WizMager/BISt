@@ -18,8 +18,8 @@ drop = corrupt = False
 
 def send(name, tag, msg, channel, target=None):
     global drop, corrupt
-    assert channel in (b"GUILD", b"WHISPER") and tag == b"BIStGuild1"
-    assert (channel == b"WHISPER") == bool(target)
+    assert channel in (b"GUILD", b"WHISPER", b"PARTY", b"RAID", b"INSTANCE_CHAT", b"BN") and tag == b"BIStSync2"
+    assert (channel in (b"WHISPER", b"BN")) == bool(target)
     traffic.append((name,channel,target,msg[:1]))
     assert len(msg) <= 240
     counts[msg[:1]] += 1
@@ -44,6 +44,10 @@ def step(seconds):
         while queue:
             who, msg, channel, target = queue.popleft()
             for client in clients:
+                if channel == b"BN":
+                    if target == client.globals().account:
+                        client.eval(b"receive")(who[0], msg, channel)
+                    continue
                 if target and target != client.globals().identity + b"-Server":
                     continue
                 client.eval(b"receive")(who, msg, channel)
@@ -68,7 +72,24 @@ def client(name, fresh=False, raw=False):
             RegisterAddonMessagePrefix=function() return 0 end,
             SendAddonMessage=function(...) return outgoing(identity, ...) end,
         }
+        messages={}
+        function print(s) messages[#messages+1]=s end
         guild="Test"
+        LE_PARTY_CATEGORY_INSTANCE, LE_PARTY_CATEGORY_HOME=2,1
+        function IsInGroup(k) return k==group end
+        function IsInRaid(k) return raid end
+        account=identity:byte(1)
+        WOW_PROJECT_ID=12
+        bn={}
+        BNGetNumFriends=function() return #bn end
+        C_BattleNet={
+            GetFriendNumGameAccounts=function() return 1 end,
+            GetFriendGameAccountInfo=function(i)
+                return {isOnline=true,clientProgram="WoW",wowProjectID=project or 12,
+                    gameAccountID=bn[i]:byte(1),characterName=bn[i],realmName="Other Realm"}
+            end,
+            SendGameData=function(id,tag,message) return outgoing(identity,tag,message,"BN",id) end
+        }
         IsInGuild=function() return guild~=nil end
         GetRealmName=function() return "Server" end
         GetGuildInfo=function() return guild end
@@ -89,8 +110,10 @@ def client(name, fresh=False, raw=False):
         end
         function tick() if watcher.OnUpdate then watcher:OnUpdate() end end
         function receive(name, data, channel)
-            if watcher.events.CHAT_MSG_ADDON then
-                watcher:OnEvent("CHAT_MSG_ADDON","BIStGuild1",data,channel,name)
+            if channel=="BN" and watcher.events.BN_CHAT_MSG_ADDON then
+                watcher:OnEvent("BN_CHAT_MSG_ADDON","BIStSync2",data,channel,name)
+            elseif watcher.events.CHAT_MSG_ADDON then
+                watcher:OnEvent("CHAT_MSG_ADDON","BIStSync2",data,channel,name)
             end
         end
         function fight(v)
@@ -120,7 +143,7 @@ def client(name, fresh=False, raw=False):
                 if not unchanged and (all or k==key) then
                     body="54657374=unavailable/"..body
                 end
-                updates[k]="2026-12-17 00:00 UTC|"..body
+                updates[k]="2027-01-08 00:00 UTC|"..body
             end
             BIStAuto=updates
             a:loadFreshLists()
@@ -128,9 +151,10 @@ def client(name, fresh=False, raw=False):
         end
         a:loadFreshLists()
         if fresh then makeNew(false) end
+        function a:drawSync(s,status) active=s end
         a:initGuildSync()
-        assert(not a:guildSyncEnabled())
-        function toggle(v) return a:setGuildSync(v) end
+        assert(not a:syncRunning())
+        function start() a:requestGuildSync() end
         function version() return BIStDB.downloadedLists[key] end
     """)
     clients.append(lua)
@@ -141,8 +165,14 @@ def version(c):
     return c.eval(b"version()")
 
 
-def enabled(c, value=True):
-    assert c.eval(b"toggle")(value) == value
+
+def start(*players):
+    for player in players:
+        player.eval(b"start")()
+
+
+def log(c):
+    return c.eval(b'table.concat(messages, " / ")').decode()
 
 
 def reset():
@@ -153,190 +183,146 @@ def reset():
     queue.clear()
 
 
+def select(a,b):
+    assert a.eval(b"active.mode")==b"search",log(a)
+    a.execute(b"a:selectSyncPeer(active.list[1])")
+    step(1)
+    assert b.eval(b"active and active.mode")==b"invite", (log(a),log(b))
+    assert not counts[b"M"] and not counts[b"D"]
+
+
+def pair(a,b):
+    start(a)
+    step(2)
+    select(a,b)
+    b.execute(b"a:answerSync(true)")
+
+
 def run():
     global drop, corrupt
-    a, b, off = client("A", True), client("B"), client("C")
-    old = version(b)
-    enabled(a)
-    enabled(b)
-    step(50)
-    assert version(b) == version(a) != old and version(off) == old, counts
-    assert len(blocks) == 1 and b.eval(b"refreshed")==1, counts
-    assert b.eval(b"a.db.char.class_index==3 and a.db.char.spec_index==1")
-    clients.remove(a)
-    enabled(off)
-    step(55)
-    assert version(off) == version(b), counts
-    print("OK: opt-in, one changed block, offline origin, relay, selection", counts)
+    for gap in (1, 9, 30, 59, 70):
+        for first in (0,1):
+            reset()
+            a,b,off=client("A",True),client("B"),client("C")
+            old=version(b)
+            step(2)
+            assert not traffic
+            x,y=(a,b) if first==0 else (b,a)
+            start(x)
+            step(gap)
+            assert x.eval(b"#active.list")==2
+            assert not y.eval(b"a:syncRunning()") and not counts[b"M"]
+            select(x,y)
+            step(5)
+            assert not counts[b"D"] and not counts[b"M"]
+            y.execute(b"a:answerSync(true)")
+            step(40)
+            assert version(a)==version(b)!=old,(gap,first,log(a),log(b))
+            assert version(off)==old and not log(off)
+            assert "100%" in log(b) and "100%" in log(a)
+            assert not a.eval(b"a:syncRunning()") and not b.eval(b"a:syncRunning()")
+    print("Both directions, delays 1/9/30/59/70s, no lists until consent, third client excluded")
+    for ch, init in [(b"PARTY", b"group=1"), (b"RAID", b"group=1 raid=true"),
+                     (b"INSTANCE_CHAT", b"group=2"), (b"WHISPER", b'friends={"A","B"}'),
+                     (b"BN", b'bn={identity=="A" and "B" or "A"}')]:
+        reset()
+        a,b=client("A",True),client("B")
+        for c in (a,b):
+            c.execute(b"guild=nil "+init)
+        pair(a,b)
+        step(35)
+        assert version(a)==version(b), (ch,log(a),log(b))
+        assert {t[1] for t in traffic}=={ch}
+    print("Party, raid, instance, WoW whispers and cross-realm Battle.net")
     reset()
-    a, b = client("A"), client("B")
-    enabled(a)
-    enabled(b)
-    step(12)
-    assert not counts[b"D"]
-    a.execute(b"makeNew(false,true)")
+    a,b=client("A",True),client("B")
+    for c in (a,b):
+        c.execute(b'group=1 friends={"A","B"} bn={identity=="A" and "B" or "A"}')
+    start(a)
+    step(3)
+    assert a.eval(b"#active.list")==1
+    select(a,b)
+    b.execute(b"a:answerSync(false)")
+    step(3)
+    assert not counts[b"M"] and not a.eval(b"a:syncRunning()")
+    reset()
+    a,b=client("A"),client("B")
+    pair(a,b)
+    step(30)
+    assert counts[b"K"]==2 and counts[b"R"]==0 and not a.eval(b"a:syncRunning()"),log(b)
+    reset()
+    a=client("A")
+    a.execute(b'a:syncCommand("debug")')
+    start(a)
+    a.execute(b'receive("X","F 12344321","WHISPER")')
+    a.execute(b'receive(77,"F 12344321","BN")')
+    step(61)
+    assert not counts[b"P"] and "TX F" in log(a) and not a.eval(b"a:syncRunning()"),log(a)
+    a.execute(b'a:syncCommand("log")')
+    assert log(a).count("TX F")==4
+    a.execute(b'guild=nil project=1 bn={"B"}')
+    start(a)
+    assert "No channels" in log(a),log(a)
+    a.execute(b'guild="G" C_ChatInfo.SendAddonMessage=function() return 3 end')
+    start(a)
     step(18)
-    assert version(b)==version(a) and not counts[b"D"], counts
-    print("OK: manual update announcement and date-only refresh without data packets")
+    assert "GUILD / 3" in log(a) and not a.eval(b"a:syncRunning()")
     reset()
-    a, b = client("A", True, True), client("B", raw=True)
-    enabled(a)
-    enabled(b)
-    drop = True
-    step(85)
-    assert version(a)==version(b), counts
-    print("OK: missing packet repair and plain text fallback")
+    a,b=client("A",True),client("B")
+    start(a)
+    step(1)
+    select(a,b)
+    step(36)
+    assert not counts[b"M"] and not b.eval(b"a:syncRunning()") and not a.eval(b"a:syncRunning()")
+    print("Deduplication, decline, identical lists, diagnostics, unknown senders, errors, timeout")
     reset()
-    a, b = client("A", True), client("B")
-    enabled(a)
-    enabled(b)
-    corrupt = True
-    step(38)
-    assert counts[b"D"] and version(b)==old and b.eval(b"refreshed") is None, counts
-    print("OK: corruption discarded without committing partial data")
+    a,b=client("A",True),client("B")
+    drop=True
+    pair(a,b)
+    step(90)
+    assert version(a)==version(b) and counts[b"R"]==2, (counts,log(a),log(b))
     reset()
-    a, b = client("A"), client("B")
-    a.execute(b"makeNew(true)")
-    enabled(a)
-    enabled(b)
-    step(18)
-    assert counts[b"D"] and version(b)==old
-    b.execute(b"fight(true)")
+    a,b=client("A",True,True),client("B")
+    old=version(b)
+    corrupt=True
+    pair(a,b)
+    step(80)
+    assert version(b)==old and "Invalid" in log(b),log(b)
+    reset()
+    a,b=client("A",True),client("B")
+    pair(a,b)
     step(4)
-    b.execute(b"fight(false)")
-    step(15)
-    enabled(b, False)
-    step(5)
-    assert version(b)==old
-    enabled(b)
-    step(510)
-    assert version(a)==version(b) and len(blocks)==56, counts
-    for key, value in a.eval(b"BIStDB.downloadedLists").items():
-        assert b.eval(b"BIStDB.downloadedLists")[key]==value
-    print("OK: combat, disable mid-transfer, recovery, 56/56 lists", counts)
-    b.execute(b'guild="Other"; watcher:OnEvent("PLAYER_GUILD_UPDATE"); assert(not a:guildSyncEnabled())')
+    a.execute(b"fight(true)")
+    b.execute(b'a:syncCommand("stop")')
+    packets=len(traffic)
+    step(70)
+    assert packets==len(traffic) and not b.eval(b"a:syncRunning()")
     reset()
-    a, b = client("A", True), client("B")
-    enabled(a)
-    enabled(b)
-    step(15)
-    b.execute(b"BIStDB.downloadedLists[key]='2026-12-18 00:00 UTC|'..version():match('|(.+)$'); a:loadFreshLists(); a:guildListsChanged()")
-    step(55)
-    assert version(b).startswith(b"2026-12-18")
-    print("OK: guild switch and newer local data preserved")
-    reset()
-    a = client("A", True)
-    others = [client(chr(i)) for i in range(66, 78)]
-    for c in [a] + others:
-        enabled(c)
-    step(60)
-    assert all(version(c) == version(a) for c in others), counts
-    assert counts[b"D"] < 15, counts
-    print("OK: 12 concurrent recipients share a broadcast", counts)
-    reset()
-    a, b = client("A", True), client("B")
-    enabled(a)
-    enabled(b)
-    b.execute(b"""
-        receive("Other","H abcdef01 202612170000 202612170000 abcdef12","WHISPER")
-        assert(not a:guildStatus())
-        function a:isImportBusy() return true end
-    """)
-    step(28)
-    assert counts[b"D"] and version(b) == old
-    b.execute(b"function a:isImportBusy() return false end")
-    step(5)
-    assert version(b) == version(a)
-    print("OK: private messages ignored, clipboard import has priority")
-    reset()
-    a, b, c, outsider = client("A",True), client("B"), client("C"), client("D")
-    a.execute(b'guild=nil; friends={"B","C"}; a.db.char.friendSelection={["B-Server"]=true}; a:setFriendSync(true)')
-    for who in [b,c,outsider]:
-        who.execute(b'guild=nil; friends={"A-Server"}; a:setFriendSync(true)')
-    step(40)
-    assert version(b) == version(c) == version(a) and version(outsider) == old, counts
-    assert all(channel==b"WHISPER" and target!=b"D-Server" for _,channel,target,_ in traffic)
-    assert not a.eval(b"a:guildSyncEnabled()") and a.eval(b"a:syncEnabled()")
-    print("OK: all friends, no guild, direct only, legacy filter ignored")
-    reset()
-    a, b = client("A",True), client("B")
-    a.execute(b'friends={"B"}; a:setFriendSync(true)')
-    b.execute(b'friends={"A"}; a:setFriendSync(true)')
-    step(6)
-    b.execute(b'friends={}; watcher:OnEvent("FRIENDLIST_UPDATE")')
+    a,b=client("A"),client("B")
+    a.execute(b"makeNew(false,true)")
+    pair(a,b)
     step(20)
-    assert version(b) == old
-    b.execute(b'receive("A-Other","H abcdef01 202612170000 202612170000 abcdef12","WHISPER"); assert(not a:guildStatus())')
-    b.execute(b'friends={"A"}; watcher:OnEvent("FRIENDLIST_UPDATE")')
+    assert version(a)==version(b) and not counts[b"D"]
+    reset()
+    a,b,c=client("A"),client("B"),client("C")
+    old=version(c)
+    a.execute(b"makeNew(true)")
+    pair(a,b)
+    step(70)
+    assert b.eval(b"a:syncRunning()")
+    step(620)
+    assert len(blocks)==56 and version(a)==version(b)!=version(c)==old, (counts, log(b))
+    reset()
+    a,b=client("A"),client("B")
+    for c,key in [(a,"wh|Mage|Arcane|Sets"),(b,"wowtbc|Mage|Arcane|Sets")]:
+        c.execute(('key="'+key+'" BIStAuto={[key]="2027-01-08 00:00 UTC|54657374=unavailable/"..BIStGuildLists[key]:match("|(.+)$")} a:loadFreshLists()').encode())
+    pair(a,b)
     step(50)
-    assert version(b)==version(a),counts
-    print("OK: removal cancels transfer, online event starts sync")
-    reset()
-    a, b, c = client("A", True), client("B"), client("C")
-    a.execute(b'a.db.char.guildSelection={}; a.db.char.selectionGuild="Test-Server"; friends={"C"}; a:setFriendSync(true)')
-    enabled(a)
-    enabled(b)
-    c.execute(b'friends={"A"}; a:setFriendSync(true)')
-    step(60)
-    assert version(a)==version(b)==version(c), counts
-    assert {ch for name,ch,_,_ in traffic if name==b"A"} == {b"WHISPER",b"GUILD"}
-    print("OK: whole guild and friends in parallel, legacy empty selection ignored")
-    reset()
-    a,b = client("A",True),client("B")
-    a.execute(b"""
-        WOW_PROJECT_ID=17
-        BNGetNumFriends=function() return 1 end
-        C_BattleNet={
-            GetFriendNumGameAccounts=function() return 4 end,
-            GetFriendGameAccountInfo=function(_,i)
-                return {isOnline=i~=4, clientProgram="WoW", characterName=i==1 and "B" or "Hidden",
-                    realmName=i==2 and "Other" or "Server", wowProjectID=i==3 and 1 or 17}
-            end
-        }
-        a:setFriendSync(true)
-    """)
-    b.execute(b'friends={"A"};a:setFriendSync(true)')
-    step(40)
-    assert version(b)==version(a)
-    assert all(t in (b"A-Server",b"B-Server") for _,_,t,_ in traffic)
-    print("OK: Battle.net character filtered by client, realm and online status")
-    b.execute(b"""
-        for _,ch in ipairs({"GUILD","PARTY","RAID","INSTANCE_CHAT"}) do
-            receive("A","H abcdef01 202612180000 202612180000 abcdef12",ch)
-        end
-        receive("A-Other","H abcdef01 202612180000 202612180000 abcdef12","WHISPER")
-        assert(not a:guildStatus())
-    """)
-    print("OK: wrong realm, disabled guild, party and raid ignored")
-    reset()
-    a,b = client("A",True),client("B")
-    enabled(a)
-    step(10)
-    b.execute(b'a:requestGuildSync(); assert(not a:guildSyncEnabled() and not a.db.char.syncFriends)')
-    step(55)
-    assert version(b) == version(a), counts
-    b.execute(b'assert(not watcher.events.CHAT_MSG_ADDON and not a.db.char.syncGuild and not a.db.char.syncFriends)')
-    print("OK: one-time guild update with both disabled, listener removed")
-    reset()
-    a,b = client("A",True),client("B")
-    a.execute(b'guild=nil; friends={"B"}; a:setFriendSync(true)')
-    step(10)
-    b.execute(b'guild=nil; friends={"A"}; a:requestGuildSync()')
-    step(55)
-    assert version(b) == version(a), counts
-    b.execute(b'assert(not watcher.events.CHAT_MSG_ADDON and not a.db.char.syncFriends)')
-    print("OK: one-time update without guild, settings unchanged")
-    reset()
-    a = client("A")
-    a.execute(b'friends={"B"}; a:requestGuildSync()')
-    step(25)
-    assert {ch for _,ch,_,_ in traffic} == {b"GUILD",b"WHISPER"}
-    a.execute(b'assert(not watcher.events.CHAT_MSG_ADDON and not a:syncEnabled())')
-    traffic.clear()
-    a.execute(b'a:setFriendSync(true); a:requestGuildSync()')
-    step(25)
-    assert {ch for _,ch,_,_ in traffic} == {b"WHISPER"}
-    print("OK: idle timeout, manual check respects friends-only mode")
+    for k in (b"wh|Mage|Arcane|Sets",b"wowtbc|Mage|Arcane|Sets"):
+        assert a.globals().BIStDB.downloadedLists[k]==b.globals().BIStDB.downloadedLists[k]
+    assert counts[b"K"]==2
+    print("Bidirectional exchange of different newer lists")
+    print("Loss recovery, corrupt payload, cancellation, combat, dates-only, 56-list transfer")
 
 
 if __name__ == "__main__":
