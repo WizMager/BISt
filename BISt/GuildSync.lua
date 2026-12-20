@@ -1,9 +1,13 @@
 -- F/P find players. I/Y/N invite, accept or decline. After acceptance
 -- only the chosen sender and channel can exchange M manifests, R requests
--- and D chunks. K acknowledges verified data. X cancels the session.
+-- and data. K acknowledges verified data. X cancels the session.
+-- In 2.7+ I/Y negotiate streams: W probes whispers, J requests a batch,
+-- T carries a numbered packet, U requests missing packets. Older clients
+-- use R/D for per-list transfers.
 local addon, L = BIStAddon, BIStAddon.L
 local prefix, chunk, maxBody = "BIStSync2", 200, 65536
 local forever = WOW_PROJECT_ID == (WOW_PROJECT_FOREVER or 18)
+local streamChunk, maxStream = 216, 1024*1024
 local keys = {}
 for _, class in ipairs(BISt_classes) do
     for _, spec in ipairs(class.specs) do
@@ -185,7 +189,7 @@ local function expand(s)
 end
 
 local function buildCatalog()
-    local manifest, bodies = {}, {}
+    local manifest, bodies, base, hashes = {}, {}, {}, {}
     local first, last = "999999999999", "000000000000"
     for i, key in ipairs(keys) do
         local stamp, body = (BIStDB.downloadedLists[key] or ""):match("^([^|]+)|(.+)$")
@@ -194,9 +198,14 @@ local function buildCatalog()
         if when < first then first = when end
         if when > last then last = when end
         bodies[i], manifest[i] = body, when .. addon.dataChecksum(body)
+        -- The immutable catalog from the ZIP can also serve as a shared
+        -- dictionary after either player has imported newer data.
+        base[i] = ((BIStGuildLists or {})[key] or ""):match("^[^|]+|(.+)$") or ""
+        hashes[i] = base[i]==body and manifest[i]:sub(13) or addon.dataChecksum(base[i])
     end
     local digest = addon.dataChecksum(table.concat(manifest))
-    return {digest=digest, first=first, last=last, manifest=manifest, bodies=bodies}
+    return {digest=digest, first=first, last=last, manifest=manifest, bodies=bodies,
+        base=base, hashes=hashes, baseID=addon.dataChecksum(table.concat(hashes))}
 end
 
 -- Compress each source/spec independently. Native decoding is only used for
@@ -204,27 +213,31 @@ end
 local function encode(body)
     local api = C_EncodingUtil
     if api and api.CompressString and api.EncodeBase64 and Enum.CompressionMethod then
-        local bytes = api.CompressString(body, Enum.CompressionMethod.Zlib)
+        local bytes
+        if Enum.CompressionLevel and Enum.CompressionLevel.OptimizeForSize then
+            bytes = api.CompressString(body, Enum.CompressionMethod.Zlib, Enum.CompressionLevel.OptimizeForSize)
+        else bytes = api.CompressString(body, Enum.CompressionMethod.Zlib) end
         local text = bytes and api.EncodeBase64(bytes)
         if text and #text < #body then return "Z" .. text end
     end
     return "P" .. body
 end
 
-local function decode(text)
+local function decode(text, limit)
     if text:sub(1,1) == "P" then return text:sub(2) end
     if text:sub(1,1) == "Z" and C_EncodingUtil and C_EncodingUtil.DecodeBase64 then
         local bytes = C_EncodingUtil.DecodeBase64(text:sub(2))
-        return addon.inflateBytes(bytes, maxBody, coroutine.yield)
+        return addon.inflateBytes(bytes, limit or maxBody, coroutine.yield)
     end
 end
 
 local function progress(job, direction, who, done)
-    local percent = math.floor(100 * done / job.total)
+    local total = job.packets or job.total
+    local percent = math.floor(100 * done / total)
     if percent == job.percent then return end
     job.percent = percent
     local step = math.floor(percent/25)
-    local text = ("%s %s  %d%%  (%d/%d)"):format(direction, who, percent, math.floor(done), job.total)
+    local text = ("%s %s  %d%%  (%d/%d)"):format(direction, who, percent, math.floor(done), total)
     if step ~= job.step then
         job.step = step
         log(text)
@@ -236,13 +249,13 @@ end
 -- Leave headroom for invitations, acknowledgements and cancellation.
 local burst, refill = 7, 1.05
 local credits, sampled, blockedUntil, delay = burst, 0, 0, 0
-local function send(key, message, passive)
+local function send(key, message, passive, direct)
     local now, op = GetTime(), message:sub(1,1)
     credits = math.min(burst, credits + math.max(0,now-sampled)/refill)
     sampled = now
     local reserve = op=="F" and 2 or (op=="P" and 1 or 0)
     local ready = math.max(blockedUntil, now + (1+reserve-credits)*refill)
-    if ready > now then return false, nil, ready end
+    if not direct and ready > now then return false, nil, ready end
 
     local ok, result, wrapped
     local ch = channel(key)
@@ -256,11 +269,12 @@ local function send(key, message, passive)
     if ok and type(wrapped)=="number" then result=wrapped end
     if ok and (result == true or result == 0 or (Enum.SendAddonMessageResult and
         result ~= nil and result == Enum.SendAddonMessageResult.Success)) then
-        credits, delay = credits-1, 0
+        if not direct then credits, delay = credits-1, 0 end
         if session then session.sent = session.sent+1 end
-        if op ~= "D" and op ~= "M" then trace("TX "..op.." / "..ch.." / "..#message.." B") end
+        if op ~= "D" and op ~= "M" and op ~= "T" then trace("TX "..op.." / "..ch.." / "..#message.." B") end
         return true
     end
+    if direct then return false end
     local throttle = Enum.SendAddonMessageResult and Enum.SendAddonMessageResult.AddonMessageThrottle
     if ok and result == (throttle or 3) then
         delay = math.min(6, math.max(2, delay*2))
@@ -278,6 +292,18 @@ local function send(key, message, passive)
     local reason = L.SyncError.." / "..ch.." / "..code
     if not passive or verbose or session then log(reason) end
     return false, reason
+end
+
+-- Only the accepted peer can use the direct path. Confirm delivery with
+-- a probe and fall back to the original route on failure or inside instances.
+local function canWhisper()
+    return session.peer and IsInInstance and not IsInInstance()
+        and (type(session.peer.key)~="number" or session.peer.wowName or session.peer.name:find(" ",1,true))
+end
+
+local function directPacket(op,args)
+    local peer=session.peer
+    return send(peer.wowName or peer.name, op.." "..session.token..(args and " "..args or ""), false, true)
 end
 
 local function packet(op, args)
@@ -349,7 +375,7 @@ local function probe(key, name, token, now)
         if when < first then first = when end
         if when > last then last = when end
     end
-    local version = (addon.AddonNameAndVersion or ""):match("%d+%.%d+%.%d+") or "2.6.3"
+    local version = (addon.AddonNameAndVersion or ""):match("%d+%.%d+%.%d+") or "2.7.0"
     if send(key, table.concat({"P",token,playerID,first,last,version}," "), true) then
         offered[id] = {token=token, at=now, untilTime=now+130, guild=guildID()}
     end
@@ -377,6 +403,7 @@ local function found(key, name, args)
         log(info, #session.list>10)
     end
     peer.channels[key] = name
+    if type(key)~="number" then peer.wowName=name end
     if not peer.key or priority(key)<priority(peer.key) then
         peer.name, peer.key, peer.channel = name, key, label(key)
     end
@@ -384,7 +411,8 @@ local function found(key, name, args)
 end
 
 local function invite(key, name, token, target, now)
-    if target ~= playerID then return end
+    local stream = target==playerID.." S"
+    if not stream and target ~= playerID then return end
     local item = offered[name.."|"..tostring(key)]
     if not item or item.token ~= token or item.untilTime < now or not available(key,name)
         or key=="GUILD" and guildID()~=item.guild then return end
@@ -399,6 +427,7 @@ local function invite(key, name, token, target, now)
         return
     end
     begin("invite", token)
+    session.stream=stream
     session.peer = {key=key, name=name, channel=label(key)}
     session.deadline = now+30
     show(L.SyncInvite.." "..name.." / "..label(key), true)
@@ -418,7 +447,9 @@ function addon:selectSyncPeer(peer)
     session.peer, session.mode, session.deadline = peer, "waiting", GetTime()+35
     show(L.SyncWaiting.." "..peer.name.." / "..peer.channel, true)
     redraw()
-    control("I", peer.id, function() session.deadline=GetTime()+40 end)
+    local major,minor=peer.version:match("^(%d+)%.(%d+)")
+    session.stream=tonumber(major)>2 or (major=="2" and tonumber(minor)>=7)
+    control("I", peer.id..(session.stream and " S" or ""), function() session.deadline=GetTime()+40 end)
 end
 
 local function transfer()
@@ -426,6 +457,7 @@ local function transfer()
     session.mode, session.deadline, session.nextSend = "transfer", now+3600, now
     session.tx = {page=1, wanted={}, total=0, done=0, deadline=now+120}
     rx = {sender=session.peer.name, deadline=now+30, manifest={}, tries=0}
+    if session.stream and canWhisper() then session.probe=true end
     show(L.SyncChecking.." "..rx.sender.." / "..session.peer.channel, true)
     redraw()
 end
@@ -442,7 +474,151 @@ function addon:answerSync(accept)
     current = buildCatalog()
     if not current then return stop(L.SyncCatalog,true) end
     session.deadline=GetTime()+9
-    control("Y", nil, transfer)
+    control("Y", session.stream and "S" or nil, transfer)
+end
+
+-- Stream format for 2.7+. The request bit mask defines the record order.
+-- L is literal, B uses rows from the shared ZIP, C uses the receiver's
+-- current list if it exactly matches the sender's bundled reference.
+local function references(body)
+    local byRow, rows = {}, {}
+    for row in body:gmatch("[^=;/]+") do
+        rows[#rows+1]=row
+        byRow[row]=#rows
+    end
+    return byRow, rows
+end
+
+-- Group item IDs for the same slot so zlib can reuse patterns across
+-- specs within its window. Preserve the original ordering in the layout.
+local function groupRows(records)
+    local columns, indices = {}, {}
+    for i, record in ipairs(records) do
+        records[i]=record:gsub("[^=;/]+",function(row)
+            local slot,values=row:match("^([%a%d ]+):(.+)$")
+            if not slot then return end
+            if not indices[slot] then
+                indices[slot]=#columns+1
+                columns[#columns+1]={}
+            end
+            local column=columns[indices[slot]]
+            column[#column+1]=values
+            return slot.."*"
+        end)
+        coroutine.yield()
+    end
+    for i,column in ipairs(columns) do columns[i]=table.concat(column,"!") end
+    return table.concat(records,"~").."#"..table.concat(columns,"#")
+end
+
+local function packStream(bits, baseID)
+    local records = {}
+    for i=1,#keys do
+        if bits:sub(i,i)=="1" then
+            local body, base = current.bodies[i], current.base[i]
+            local mode
+            if baseID==current.baseID then mode="B"
+            elseif rx.manifest[i] and rx.manifest[i]:sub(13)==current.hashes[i] then mode="C" end
+            local record="L"..body
+            if mode and base~="" then
+                local byRow=references(base)
+                local patch=body:gsub("[^=;/]+",function(row)
+                    if #row>5 and byRow[row] then return "@"..byRow[row] end
+                end)
+                if #patch<#body then record=mode..patch end
+            end
+            records[#records+1]=record
+            coroutine.yield()
+        end
+    end
+    return encode(groupRows(records))
+end
+
+local function unpackStream()
+    local raw=decode(table.concat(rx.stream),maxStream)
+    if not raw or #raw>maxStream then return end
+    local header=raw:find("#",1,true)
+    if not header then return end
+    local offset, total, nextColumn=1,0,header+1
+    local columns={}
+    local function fill(row)
+        if row:sub(-1)~="*" then return end
+        local slot=row:sub(1,-2)
+        local column=columns[slot]
+        if not column then
+            local last=raw:find("#",nextColumn,true) or (#raw+1)
+            if last<=nextColumn then error("Missing column") end
+            column={data=raw:sub(nextColumn,last-1),pos=1}
+            columns[slot],nextColumn=column,last+1
+        end
+        local pos=column.pos
+        local last=column.data:find("!",pos,true) or (#column.data+1)
+        if last<=pos then error("Incomplete column") end
+        column.pos=last+1
+        return slot..":"..column.data:sub(pos,last-1)
+    end
+    local layout=raw:sub(1,header-1)
+    for i=1,#keys do
+        if rx.needed[i] then
+            local last=layout:find("~",offset,true) or header
+            local mode=raw:sub(offset,offset)
+            local body=layout:sub(offset+1,last-1):gsub("[^=;/]+",fill)
+            offset=last+1
+            if #body>maxBody then return end
+            if mode=="B" or mode=="C" then
+                local _, rows=references(mode=="B" and current.base[i] or current.bodies[i])
+                local size=#body
+                body=body:gsub("@(%d+)",function(id)
+                    local row=rows[tonumber(id)]
+                    if not row then error("Invalid row index") end
+                    size=size+#row-1-#id
+                    if size>maxBody then error("List too large") end
+                    return row
+                end)
+            elseif mode~="L" then return end
+            total=total+#body
+            if total>maxStream then return end
+            rx.data[i]="P"..body
+            coroutine.yield()
+        end
+    end
+    return offset==header+1
+end
+
+local function requestStream()
+    if not rx.stream then
+        rx.direct=session.directSeen and canWhisper() or false
+        rx.request=rx.bits.." "..current.baseID.." "..(rx.direct and "1" or "0")
+        return
+    end
+    -- Limit each repair request to one packet, even with extensive loss.
+    local missing={}
+    for i=1,rx.packets do
+        if not rx.stream[i] then missing[#missing+1]=i end
+        if #missing>=32 then break end
+    end
+    rx.repair=table.concat(missing,",")
+end
+
+local function receiveStream(args,now)
+    local n,total,data=args:match("^(%d+) (%d+) (.+)$")
+    n,total=tonumber(n),tonumber(total)
+    if not n or n<1 or n>total or total>math.ceil(maxStream/streamChunk)
+        or #data>streamChunk or (n~=total and #data~=streamChunk) then return end
+    if not rx.stream then
+        rx.stream,rx.packets,rx.count={},total,0
+        trace("RX / "..total.." packets")
+    end
+    if rx.packets~=total or rx.stream[n] then return end
+    rx.size=rx.size+#data
+    if rx.size>maxStream then return stop(L.SyncInvalid,true) end
+    rx.stream[n],rx.count=data,rx.count+1
+    rx.tries, rx.deadline=0,now+15
+    if n==total and rx.count<total then rx.deadline=now+2 end
+    progress(rx,L.SyncReceive,rx.sender,rx.count)
+    if rx.count==total then
+        rx.done,rx.request,rx.repair=rx.total,nil,nil
+    end
 end
 
 local function requestMissing()
@@ -450,7 +626,10 @@ local function requestMissing()
     for i = 1, #keys do
         bits[i] = rx.needed[i] and not rx.data[i] and "1" or "0"
     end
-    rx.request = table.concat(bits)
+    if session.stream then
+        rx.bits=table.concat(bits)
+        requestStream()
+    else rx.request = table.concat(bits) end
 end
 
 local function readManifest(now)
@@ -486,6 +665,7 @@ local function readManifest(now)
 end
 
 local function finishTransfer()
+    if rx.stream and not unpackStream() then return false end
     local incoming, size = {}, 0
     for i, key in ipairs(keys) do
         if rx.dates[i] then
@@ -550,7 +730,28 @@ local function receive(op, args, now)
         log(L.SyncAck.." / "..rx.sender)
     elseif op=="Q" then
         tx.page = 1
-    elseif op=="R" and #args == #keys and not args:find("[^01]") then
+    elseif op=="J" and session.stream and not tx.confirmed then
+        local bits,baseID,direct=args:match("^([01]+) (%x+) ([01])$")
+        if not bits or #bits~=#keys or #baseID~=8 or not bits:find("1") then return end
+        if not tx.bits then
+            tx.bits,tx.repair,tx.part=bits,{},1
+            tx.total=select(2,bits:gsub("1",""))
+            tx.direct=direct=="1" and canWhisper()
+            tx.job=coroutine.create(function() return packStream(bits,baseID) end)
+            log(L.SyncSend.." "..rx.sender.." / "..tx.total)
+        elseif bits==tx.bits and tx.stream then
+            tx.direct,tx.part=false,1
+        end
+        tx.deadline=now+120
+    elseif op=="U" and tx.stream and not tx.confirmed and not args:find("[^0-9,]") then
+        for id in args:gmatch("%d+") do
+            local index=tonumber(id)
+            if index>=1 and index<=tx.packets then tx.repair[index]=true end
+        end
+        tx.deadline=now+120
+    elseif op=="T" and session.stream and rx.bits and not rx.job and not rx.complete then
+        receiveStream(args,now)
+    elseif op=="R" and not session.stream and #args == #keys and not args:find("[^01]") then
         tx.deadline = now+120
         for i = 1, #keys do
             if args:sub(i,i)=="1" and not tx.wanted[i] then
@@ -570,7 +771,7 @@ local function receive(op, args, now)
         end
         for i=1,#keys do if not rx.manifest[i] then return end end
         readManifest(now)
-    elseif op=="D" and rx.needed and not rx.job and not rx.complete then
+    elseif op=="D" and not session.stream and rx.needed and not rx.job and not rx.complete then
         receivePart(args, now)
     end
 end
@@ -592,17 +793,44 @@ local function transmit(now)
         session.nextSend = now+session.failures*2
         if session.failures>=4 then stop(reason) end
     end
-    if rx.ack then
+    if session.probe then
+        session.probe=nil
+        directPacket("W")
+    elseif rx.ack then
         if emit("K") then rx.ack=nil end
     elseif rx.query then
         if emit("Q") then rx.query=nil end
+    elseif rx.repair then
+        if emit("U",rx.repair) then rx.repair=nil end
     elseif rx.request then
-        if emit("R",rx.request) then rx.request=nil end
+        if emit(session.stream and "J" or "R",rx.request) then rx.request=nil end
     elseif tx.page then
         local first = tx.page
         local last = math.min(#keys, first+9)
         if emit("M",current.digest.." "..first.." "..table.concat(current.manifest,"",first,last)) then
             tx.page = last<#keys and last+1 or nil
+        end
+    elseif not tx.confirmed and tx.stream then
+        local repair=next(tx.repair)
+        local n=repair or tx.part
+        if n>tx.packets then return end
+        local data=tx.stream:sub((n-1)*streamChunk+1,n*streamChunk)
+        local args=n.." "..tx.packets.." "..data
+        local ok
+        if tx.direct and not repair then
+            ok=canWhisper() and directPacket("T",args)
+            if not ok then
+                tx.direct=false
+                trace("TX / fallback / "..session.peer.channel)
+            end
+        end
+        if ok or emit("T",args) then
+            tx.deadline=now+120
+            if repair then tx.repair[n]=nil
+            else
+                tx.part=n+1
+                progress(tx,L.SyncSend,rx.sender,n)
+            end
         end
     elseif not tx.confirmed and next(tx.wanted) then
         if not tx.index then
@@ -675,6 +903,19 @@ update = function()
     end
     if session.mode~="transfer" then return end
     local tx = session.tx
+    if tx.job then
+        local start=debugprofilestop()
+        repeat
+            local ok,value=coroutine.resume(tx.job)
+            if not ok then return stop(L.SyncInvalid,true) end
+            if coroutine.status(tx.job)=="dead" then
+                if not value or #value>maxStream then return stop(L.SyncInvalid,true) end
+                tx.job,tx.stream,tx.packets=nil,value,math.ceil(#value/streamChunk)
+                trace("TX / "..tx.packets.." packets / "..(tx.direct and "WHISPER" or session.peer.channel))
+                break
+            end
+        until debugprofilestop()-start>=3
+    end
     if not rx.complete then
         if rx.needed and rx.total==rx.done then
             if not addon:isImportBusy() then verify() end
@@ -692,7 +933,7 @@ update = function()
     end
     if not tx.confirmed and now>tx.deadline then return stop(L.SyncTimeout.." / "..L.SyncSend.." "..rx.sender,true) end
     if now>=session.nextSend then
-        session.nextSend=now+0.30
+        session.nextSend=now+((tx.direct and tx.stream) and 0.35 or 0.30)
         transmit(now)
     end
 end
@@ -753,7 +994,7 @@ local function onEvent(_,event,tag,message,ch,sender)
         return
     end
     if session then session.received = session.received+1 end
-    if op~="M" and op~="D" then trace("RX "..op.." / "..channel(key).." / "..name) end
+    if op~="M" and op~="D" and op~="T" then trace("RX "..op.." / "..channel(key).." / "..name) end
     local now = GetTime()
     if op=="F" then return probe(key,name,token,now) end
     if op=="I" then return invite(key,name,token,args,now) end
@@ -761,10 +1002,16 @@ local function onEvent(_,event,tag,message,ch,sender)
         if op=="P" and not session.finished then found(key,name,args) end
         return
     end
+    if session.stream and event=="CHAT_MSG_ADDON" and ch=="WHISPER" and name==(session.peer.wowName or session.peer.name) then
+        if op=="W" then session.directSeen=true return end
+        if op=="T" and session.mode=="transfer" and rx.direct then return receive(op,args,now) end
+    end
     if key~=session.peer.key or name~=session.peer.name then return end
     if op=="X" then return stop(name.." / "..L.SyncStop) end
     if session.mode=="waiting" then
-        if op=="Y" then transfer()
+        if op=="Y" then
+            session.stream=session.stream and args=="S"
+            transfer()
         elseif op=="N" then stop(name.." / "..L.SyncDeclined)
         elseif op=="B" then stop(name.." / "..L.SyncBusy) end
     elseif session.mode=="transfer" then receive(op,args,now) end

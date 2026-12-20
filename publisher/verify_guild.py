@@ -53,7 +53,7 @@ def step(seconds):
                 client.eval(b"receive")(who, msg, channel)
 
 
-def client(name, fresh=False, raw=False, forever=False, split=False):
+def client(name, fresh=False, raw=False, forever=False, split=False, modern=False):
     lua = LuaRuntime(encoding=None)
     g = lua.globals()
     g.identity = name.encode()
@@ -97,6 +97,7 @@ def client(name, fresh=False, raw=False, forever=False, split=False):
         GetNormalizedRealmName=GetRealmName
         GetGuildInfo=function() return guild end
         InCombatLockdown=function() return combat end
+        IsInInstance=function() return false end
         UnitGUID=function() return identity end
         UnitName=function()
             if forever then return identity:match("^(%S+) (.+)$") end
@@ -137,8 +138,10 @@ def client(name, fresh=False, raw=False, forever=False, split=False):
     if raw:
         g.C_EncodingUtil = None
     g.fresh = fresh
+    g.buildVersion=b"BISt 2.7.0" if modern else b"BISt 2.6.3"
     lua.execute(b"""
         a=BIStAddon
+        a.AddonNameAndVersion=buildVersion
         a.db={char={class_index=3,spec_index=1,data_source="wowtbc",setChoices={}}}
         function a:reloadData() refreshed=(refreshed or 0)+1 end
         function a:refreshVisibleTooltip() end
@@ -310,8 +313,64 @@ def test_throttle():
     print("Rate limits during search, invitation, acceptance, manifest, data, ACK and repeated stalls")
 
 
+def test_stream():
+    for scenario in ("shared","different","instance","no_probe","blocked","silent","missing",
+                     "damaged","raw","dual","dates","declined","throttle"):
+        reset()
+        a=client("Mage North",forever=True,modern=True, raw=scenario=="raw")
+        b=client("Mage South",forever=True,modern=True)
+        a.execute(b"makeNew(true)")
+        before=version(b)
+        if scenario=="different":
+            a.execute(b"BIStGuildLists=BIStAuto")
+        if scenario=="dates":
+            a.execute(b"BIStDB.downloadedLists={} a.liveDates={} makeNew(false,true)")
+        if scenario=="dual":
+            b.execute(b'local k="wowtbc|Mage|Arcane|Sets" BIStAuto={[k]="2027-01-08 00:00 UTC|54657374=unavailable/"..BIStGuildLists[k]:match("|(.+)$")} a:loadFreshLists()')
+            a.execute(b'local k="wowtbc|Mage|Arcane|Sets" BIStDB.downloadedLists[k]=BIStGuildLists[k] a.liveDates[k]=BIStGuildLists[k]:match("^([^|]+)")')
+        if scenario=="instance":
+            for c in (a,b): c.execute(b"function IsInInstance() return true end")
+        dropped=[]
+        def intercept(name,tag,body,ch,target=None):
+            if body.startswith(b"W ") and scenario=="no_probe": return 0
+            if body.startswith(b"T "):
+                n=int(body.split()[2])
+                if scenario=="blocked" and ch==b"WHISPER" and n>=2:return 3
+                if scenario=="silent" and ch==b"WHISPER":return 0
+                if scenario=="missing" and n in (1,3) and n not in dropped:
+                    dropped.append(n)
+                    return 0
+                if scenario=="damaged" and n==1:body=body[:-1]+b"!"
+                if scenario=="throttle" and n==2 and len(dropped)<2:
+                    dropped.append(n)
+                    return 3
+            return send(name,tag,body,ch,target)
+        a.globals().outgoing=b.globals().outgoing=intercept
+        start(b)
+        step(2)
+        select(b,a)
+        assert not counts[b"T"] and not counts[b"W"]
+        a.execute(b"a:answerSync(false)" if scenario=="declined" else b"a:answerSync(true)")
+        step(650)
+        paths={entry[1] for entry in traffic if entry[3]==b"T"}
+        if scenario in ("damaged","declined"):
+            assert version(b)==before and counts[b"K"]<2,(scenario, log(b))
+            if scenario=="declined":assert not counts[b"W"] and not paths
+            continue
+        assert counts[b"K"]==2 and not counts[b"D"], (scenario,counts,log(a),log(b))
+        assert dict(a.globals().BIStDB.downloadedLists.items())==dict(b.globals().BIStDB.downloadedLists.items()),scenario
+        if scenario=="dates":assert not paths
+        elif scenario in ("instance","no_probe","silent"):assert paths=={b"GUILD"},scenario
+        elif scenario in ("blocked","missing","throttle"):assert paths=={b"GUILD",b"WHISPER"},scenario
+        else:assert paths=={b"WHISPER"},scenario
+        if scenario=="missing":assert counts[b"U"]==1 and len(dropped)==2
+        if scenario=="shared":assert counts[b"T"]<100
+    print("2.7 stream, shared rows, different ZIPs, channel fallback, repair, validation, consent")
+
+
 def run():
     global drop, corrupt
+    test_stream()
     test_throttle()
     test_forever_names()
     reset()
