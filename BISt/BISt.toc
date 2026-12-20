@@ -14,7 +14,7 @@
 ## Notes-zhTW: WoW Forever 全專精 BiS 清單和物品提示。
 ## Author: Hellixoid
 ## Author: Dweem
-## Version: 2.8.0
+## Version: 2.8.1
 ## SavedVariables: BIStDB
 ## SavedVariablesPerCharacter: BIStCharDB
 ## Category: Equipment

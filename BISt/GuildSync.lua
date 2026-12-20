@@ -41,7 +41,6 @@ local function guildID()
 end
 
 local frame, registered, session, current, rx, status
-local verbose, history = false, {}
 local public = {GUILD=true, PARTY=true, RAID=true, INSTANCE_CHAT=true}
 local me, playerID, stop, update
 local offered, cooldown = {}, {}
@@ -53,20 +52,8 @@ local function chat(text)
     print("|cffc79c6eBISt|r — " .. text)
 end
 
-local function log(text, debugOnly)
-    local elapsed = session and GetTime()-session.start or 0
-    history[#history+1] = ("+%.1fs  %s"):format(elapsed, text)
-    if #history > 70 then table.remove(history, 1) end
-    if verbose or not debugOnly then chat(text) end
-end
-
--- Count only messages for our prefix. Do not retain wire data or account IDs.
-local function trace(text)
-    if session or verbose then log(text,true) end
-end
-
 local function show(text, announce)
-    if announce then log(text) end
+    if announce then chat(text) end
     if text == status then return end
     status = text
     redraw()
@@ -81,15 +68,8 @@ function addon:guildListsChanged()
 end
 
 function addon:syncCommand(cmd)
-    if cmd == "debug" then
-        verbose = not verbose
-        chat(L.SyncDebug.." "..(verbose and "ON" or "OFF").."   /bist log")
-    elseif cmd == "log" then
-        if #history == 0 then chat(L.SyncDebug.." / 0") end
-        for _, line in ipairs(history) do chat(line) end
-    elseif cmd == "stop" then
-        if session then stop(L.SyncStop, true) else chat(L.SyncStop) end
-    else return false end
+    if cmd ~= "stop" then return false end
+    if session then self:cancelSync() else chat(L.SyncStop) end
     return true
 end
 
@@ -176,13 +156,10 @@ end
 
 local function buildCatalog()
     local manifest, bodies, base, hashes = {}, {}, {}, {}
-    local first, last = "999999999999", "000000000000"
     for i, key in ipairs(keys) do
         local stamp, body = (BIStDB.downloadedLists[key] or ""):match("^([^|]+)|(.+)$")
         if not body or #body > maxBody or not addon.validListDate(stamp) then return end
         local when = compact(stamp)
-        if when < first then first = when end
-        if when > last then last = when end
         bodies[i], manifest[i] = body, when .. addon.dataChecksum(body)
         -- The immutable catalog from the ZIP can also serve as a shared
         -- dictionary after either player has imported newer data.
@@ -190,7 +167,7 @@ local function buildCatalog()
         hashes[i] = base[i]==body and manifest[i]:sub(13) or addon.dataChecksum(base[i])
     end
     local digest = addon.dataChecksum(table.concat(manifest))
-    return {digest=digest, first=first, last=last, manifest=manifest, bodies=bodies,
+    return {digest=digest, manifest=manifest, bodies=bodies,
         base=base, hashes=hashes, baseID=addon.dataChecksum(table.concat(hashes))}
 end
 
@@ -223,10 +200,10 @@ local function progress(job, direction, who, done)
     if percent == job.percent then return end
     job.percent = percent
     local step = math.floor(percent/25)
-    local text = ("%s %s  %d%%  (%d/%d)"):format(direction, who, percent, math.floor(done), total)
+    local text = ("%s %s  %d%%"):format(direction, who, percent)
     if step ~= job.step then
         job.step = step
-        log(text)
+        if step>0 then chat(text) end
     end
     if rx.complete or job == rx then show(text) end
 end
@@ -235,7 +212,7 @@ end
 -- Leave headroom for invitations, acknowledgements and cancellation.
 local burst, refill = 7, 1.05
 local credits, sampled, blockedUntil, delay = burst, 0, 0, 0
-local function send(key, message, passive, direct)
+local function send(key, message, direct)
     local now, op = GetTime(), message:sub(1,1)
     credits = math.min(burst, credits + math.max(0,now-sampled)/refill)
     sampled = now
@@ -254,8 +231,6 @@ local function send(key, message, passive, direct)
     if ok and (result == true or result == 0 or (Enum.SendAddonMessageResult and
         result ~= nil and result == Enum.SendAddonMessageResult.Success)) then
         if not direct then credits, delay = credits-1, 0 end
-        if session then session.sent = session.sent+1 end
-        if op ~= "D" and op ~= "M" and op ~= "T" then trace("TX "..op.." / "..ch.." / "..#message.." B") end
         return true
     end
     if direct then return false end
@@ -263,19 +238,13 @@ local function send(key, message, passive, direct)
     if ok and result == (throttle or 3) then
         delay = math.min(6, math.max(2, delay*2))
         credits, blockedUntil = 0, now+delay
-        if session then
-            session.throttles = (session.throttles or 0)+1
-            if session.throttles==1 then log(L.SyncThrottle.." / "..ch) end
+        if session and not session.throttleNotified then
+            session.throttleNotified = true
+            chat(L.SyncThrottle)
         end
         return false, nil, blockedUntil
     end
-    local code = tostring(result)
-    for name,value in pairs(Enum.SendAddonMessageResult or {}) do
-        if value == result then code = name.." ("..code..")" break end
-    end
-    local reason = L.SyncError.." / "..ch.." / "..code
-    if not passive or verbose or session then log(reason) end
-    return false, reason
+    return false, L.SyncError.." / "..label(key)
 end
 
 -- Only the accepted peer can use the direct path. Confirm delivery with
@@ -286,7 +255,7 @@ end
 
 local function directPacket(op,args)
     local peer=session.peer
-    return send(peer.name, op.." "..session.token..(args and " "..args or ""), false, true)
+    return send(peer.name, op.." "..session.token..(args and " "..args or ""), true)
 end
 
 local function packet(op, args)
@@ -306,12 +275,8 @@ local function control(op, args, success)
 end
 
 stop = function(text, cancel)
-    if session then
-        if cancel and session.peer and not InCombatLockdown() then packet("X") end
-        log(("%s  TX %d / RX %d / throttle %d"):format(addon.AddonNameAndVersion or "BISt",
-            session.sent, session.received, session.throttles or 0), true)
-    end
-    log(text)
+    if cancel and session and session.peer and not InCombatLockdown() then packet("X") end
+    chat(text)
     session, current, rx = nil, nil, nil
     show(text)
     redraw()
@@ -329,9 +294,8 @@ function addon:cancelSync()
 end
 
 local function begin(mode, token)
-    history = {}
     local now = GetTime()
-    session = {mode=mode, start=now, token=token, guild=guildID(), sent=0, received=0,
+    session = {mode=mode, start=now, token=token, guild=guildID(),
         players={}, list={}, nextSend=now, nextStatus=now, deadline=now+60}
     frame:SetScript("OnUpdate", update)
 end
@@ -345,21 +309,21 @@ end
 -- Respond only to a probe on an allowed channel. A reply contains a
 -- character identifier, version and date range, never a gear list.
 local function probe(key, name, token, now)
-    if session and session.mode ~= "search" or addon:isImportBusy() then return trace("F / "..L.SyncBusy) end
-    if not available(key, name) then return trace("F / "..channel(key).." / "..L.SyncOff) end
+    if session and session.mode ~= "search" or addon:isImportBusy() then return end
+    if not available(key, name) then return end
     for id, item in pairs(offered) do if item.untilTime < now then offered[id] = nil end end
     local id = name.."|"..tostring(key)
     if offered[id] and now < offered[id].at+4 then return end
     local first, last = "999999999999", "000000000000"
     for _, k in ipairs(keys) do
         local stamp = addon.liveDates[k]
-        if not stamp then return trace("F / "..L.SyncCatalog.." / "..k) end
+        if not stamp then return end
         local when = compact(stamp)
         if when < first then first = when end
         if when > last then last = when end
     end
-    local version = (addon.AddonNameAndVersion or ""):match("%d+%.%d+%.%d+") or "2.8.0"
-    if send(key, table.concat({"P",token,playerID,first,last,version}," "), true) then
+    local version = (addon.AddonNameAndVersion or ""):match("%d+%.%d+%.%d+") or "2.8.1"
+    if send(key, table.concat({"P",token,playerID,first,last,version}," ")) then
         offered[id] = {token=token, at=now, untilTime=now+130, guild=guildID()}
     end
 end
@@ -369,21 +333,18 @@ local function priority(key)
 end
 
 local function found(key, name, args)
-    if not session.probed[key] then return trace("P / unexpected channel") end
+    if not session.probed[key] then return end
     local id, first, last, version = args:match("^(%x+) (%d+) (%d+) (%d+%.%d+%.%d+)$")
-    if not id or #id ~= 8 or #version>16 then return trace("P / format / "..#args.." B") end
-    if id == playerID then return trace("P / duplicate ID") end
-    if not expand(first) or not expand(last) or first>last then return trace("P / "..L.BadDate) end
-    if not available(key,name) then return trace("P / "..L.SyncOff) end
+    if not id or #id ~= 8 or #version>16 then return end
+    if id == playerID then return end
+    if not expand(first) or not expand(last) or first>last then return end
+    if not available(key,name) then return end
     local peer = session.players[id]
     if not peer then
         if #session.list >= 500 then return end
         peer = {id=id, first=expand(first), last=expand(last), version=version, channels={}}
         session.players[id] = peer
         session.list[#session.list+1] = peer
-        local info = L.SyncFound.." "..#session.list.." / "..name.." / "..label(key).." / "..peer.last
-        if last > current.last then info = info.." / "..L.SyncNew end
-        log(info, #session.list>10)
     end
     peer.channels[key] = name
     if not peer.key or priority(key)<priority(peer.key) then
@@ -401,12 +362,12 @@ local function invite(key, name, token, target, now)
         or key=="GUILD" and guildID()~=item.guild then return end
     for sender,untilTime in pairs(cooldown) do if untilTime<now then cooldown[sender]=nil end end
     if cooldown[name] then
-        if not session or session.token~=token then send(key,"B "..token,true) end
+        if not session or session.token~=token then send(key,"B "..token) end
         return
     end
     cooldown[name] = now+30
     if session and session.mode~="search" or addon:isImportBusy() then
-        send(key, "B "..token, true)
+        send(key, "B "..token)
         return
     end
     begin("invite", token)
@@ -440,7 +401,6 @@ end
 
 local function transfer()
     local now = GetTime()
-    trace(session.dict and "dictionary "..session.dict or "legacy")
     session.mode, session.deadline, session.nextSend = "transfer", now+3600, now
     session.tx = {page=1, wanted={}, total=0, done=0, deadline=now+120}
     rx = {sender=session.peer.name, deadline=now+30, manifest={}, tries=0}
@@ -689,7 +649,6 @@ local function receiveStream(args,now)
         or #data>streamChunk or (n~=total and #data~=streamChunk) then return end
     if not rx.stream then
         rx.stream,rx.packets,rx.count={},total,0
-        trace("RX / "..total.." packets")
     end
     if rx.packets~=total or rx.stream[n] then return end
     rx.size=rx.size+#data
@@ -718,30 +677,25 @@ local function readManifest(now)
     if addon.dataChecksum(table.concat(rx.manifest)) ~= rx.digest then return stop(L.SyncInvalid,true) end
     rx.needed, rx.data, rx.parts, rx.dates = {}, {}, {}, {}
     rx.total, rx.done, rx.size, rx.tries = 0, 0, 0, 0
-    local changed, newest = 0, ""
+    local changed = 0
     for i, entry in ipairs(rx.manifest) do
         local stamp = expand(entry:sub(1,12))
         if not stamp then return stop(L.SyncInvalid,true) end
         if stamp > (addon.liveDates[keys[i]] or "") then
             changed, rx.dates[i] = changed+1, stamp
-            newest = (stamp > newest and stamp or newest)
             if entry:sub(13) ~= current.manifest[i]:sub(13) then
                 rx.needed[i], rx.total = true, rx.total + 1
             end
         end
     end
     if changed == 0 then
-        log(rx.sender.." / "..(current.digest==rx.digest and L.SyncSame or L.SyncCurrent))
         rx.complete, rx.ack, rx.changed = true, true, 0
         return
     end
     rx.changed = changed
-    log(("%s / %s / %s / %d"):format(rx.sender, L.SyncNew, newest, changed))
     if rx.total > 0 then
         progress(rx, L.SyncReceive, rx.sender, 0)
         requestMissing()
-    else
-        log(L.SyncDates)
     end
     rx.deadline = now + 35
 end
@@ -788,18 +742,17 @@ end
 local function verify()
     if not rx.job then
         rx.job = coroutine.create(finishTransfer)
-        show(L.SyncVerify.." "..rx.sender, true)
+        show(L.SyncVerify.." "..rx.sender)
     end
     local start = debugprofilestop()
     repeat
         local ok, result = coroutine.resume(rx.job)
         if not ok or coroutine.status(rx.job) == "dead" then
             if not ok or not result then
-                if not ok then log(tostring(result), true) end
                 return stop(L.SyncInvalid,true)
             end
             rx.complete, rx.ack = true, true
-            show(("%s / %s / %d"):format(L.SyncDone, rx.sender, rx.changed), true)
+            show(rx.total==0 and L.SyncDates or L.SyncDone.." "..rx.changed)
             return
         end
     until debugprofilestop()-start >= 3
@@ -809,7 +762,6 @@ local function receive(op, args, now)
     local tx = session.tx
     if op=="K" then
         tx.confirmed = true
-        log(L.SyncAck.." / "..rx.sender)
     elseif op=="Q" then
         tx.page = 1
     elseif op=="J" and session.stream and not tx.confirmed then
@@ -820,7 +772,6 @@ local function receive(op, args, now)
             tx.total=select(2,bits:gsub("1",""))
             tx.direct=direct=="1" and canWhisper()
             tx.job=coroutine.create(function() return packStream(bits,baseID) end)
-            log(L.SyncSend.." "..rx.sender.." / "..tx.total)
         elseif bits==tx.bits and tx.stream then
             tx.direct,tx.part=false,1
         end
@@ -840,7 +791,6 @@ local function receive(op, args, now)
                 tx.wanted[i], tx.total = true, tx.total+1
             end
         end
-        if tx.total>0 then log(L.SyncSend.." "..rx.sender.." / "..(tx.total-tx.done)) end
     elseif op=="M" and not rx.needed then
         local digest, start, data = args:match("^(%x+) (%d+) (%x+)$")
         start = tonumber(start)
@@ -903,7 +853,6 @@ local function transmit(now)
             ok=canWhisper() and directPacket("T",args)
             if not ok then
                 tx.direct=false
-                trace("TX / fallback / "..session.peer.channel)
             end
         end
         if ok or emit("T",args) then
@@ -946,7 +895,6 @@ local function search(now)
     if session.finished then return end
     if #session.queue==0 and #session.list==0 and not session.retried and now-session.start>=25 then
         session.retried = true
-        log(L.SyncRetry.." / "..L.SyncSearch,true)
         for key in pairs(session.probed) do session.queue[#session.queue+1]=key end
     end
     if now>=session.nextSend and #session.queue>0 then
@@ -993,7 +941,6 @@ update = function()
             if coroutine.status(tx.job)=="dead" then
                 if not value or #value>maxStream then return stop(L.SyncInvalid,true) end
                 tx.job,tx.stream,tx.packets=nil,value,math.ceil(#value/streamChunk)
-                trace("TX / "..tx.packets.." packets / "..(tx.direct and "WHISPER" or session.peer.channel))
                 break
             end
         until debugprofilestop()-start>=3
@@ -1005,13 +952,20 @@ update = function()
         elseif now>=rx.deadline then
             if rx.tries>=2 then return stop(L.SyncTimeout.." / "..(rx.needed and L.SyncReceive or L.SyncChecking).." / "..rx.sender,true) end
             rx.tries, rx.deadline = rx.tries+1, now+35
-            log(L.SyncRetry.." "..rx.tries.."/2 / "..rx.sender)
+            chat(L.SyncRetry.." "..rx.tries.."/2 / "..rx.sender)
             if rx.needed then requestMissing() else rx.query=true end
         end
     end
     if rx.complete and not rx.ack and tx.confirmed then
-        local result = rx.changed>0 and (L.SyncDone.." "..rx.changed) or L.SyncCurrent
-        return stop(rx.sender.." / "..result.." / "..L.SyncAck)
+        local result
+        if rx.changed>0 then
+            result = rx.total==0 and L.SyncDates or L.SyncDone.." "..rx.changed
+        elseif tx.total>0 then
+            result = L.SyncAck
+        else
+            result = current.digest==rx.digest and L.SyncSame or L.SyncCurrent
+        end
+        return stop(rx.sender.." / "..result)
     end
     if not tx.confirmed and now>tx.deadline then return stop(L.SyncTimeout.." / "..L.SyncSend.." "..rx.sender,true) end
     if now>=session.nextSend then
@@ -1021,7 +975,7 @@ update = function()
 end
 
 function addon:requestGuildSync()
-    if not registered then return chat(L.SyncError.." / RegisterAddonMessagePrefix") end
+    if not registered then return chat(L.SyncError) end
     if session then redraw() return chat((status or L.SyncChecking).." / /bist stop") end
     if InCombatLockdown() then return chat(L.SyncCombat) end
     if self:isImportBusy() then return chat(L.SyncImport) end
@@ -1042,8 +996,6 @@ function addon:requestGuildSync()
     names[#names+1] = ("WoW %d"):format(counts.WHISPER or 0)
     session.channels = table.concat(names, " + ")
     show(L.SyncStart,true)
-    log(session.channels)
-    log((addon.AddonNameAndVersion or "BISt").." / "..expand(current.first).." - "..expand(current.last),true)
     redraw()
 end
 
@@ -1053,24 +1005,17 @@ local function onEvent(_,event,tag,message,ch,sender)
         return
     end
     if not readable(tag) or tag~=prefix then return end
-    if not readable(message) or not readable(ch) or not readable(sender) then return trace("RX / restricted") end
-    if type(message)~="string" or #message>250 then return trace("RX / invalid length") end
-    if InCombatLockdown() then return trace("RX / "..L.SyncCombat) end
+    if not readable(message) or not readable(ch) or not readable(sender) then return end
+    if type(message)~="string" or #message>250 then return end
+    if InCombatLockdown() then return end
     local op, token, args = message:match("^(%u) (%x+) ?(.*)$")
-    if not token or #token~=8 then return trace("RX / format / "..#message.." B") end
+    if not token or #token~=8 then return end
     if op~="F" and op~="I" and (not session or token~=session.token) then return end
     if event~="CHAT_MSG_ADDON" then return end
     local name=fullName(sender)
     local key
     if ch=="WHISPER" then key=name elseif public[ch] then key=ch end
-    if not name then return trace("RX "..op.." / "..event.." / missing sender / "..tostring(ch)) end
-    if not key then return trace("RX "..op.." / "..event.." / unknown channel / "..tostring(ch)) end
-    if name==me then
-        if op=="F" then trace("ECHO F / "..channel(key)) end
-        return
-    end
-    if session then session.received = session.received+1 end
-    if op~="M" and op~="D" and op~="T" then trace("RX "..op.." / "..channel(key).." / "..name) end
+    if not name or not key or name==me then return end
     local now = GetTime()
     if op=="F" then return probe(key,name,token,now) end
     if op=="I" then return invite(key,name,token,args,now) end

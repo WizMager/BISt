@@ -127,7 +127,7 @@ def client(name, fresh=False, raw=False, forever=False, split=False, modern=Fals
     if raw:
         g.C_EncodingUtil = None
     g.fresh = fresh
-    g.buildVersion=b"BISt 2.8.0" if newest else b"BISt 2.7.0" if modern else b"BISt 2.6.3"
+    g.buildVersion=b"BISt 2.8.1" if newest else b"BISt 2.7.0" if modern else b"BISt 2.6.3"
     lua.execute(b"""
         a=BIStAddon
         a.AddonNameAndVersion=buildVersion
@@ -153,6 +153,7 @@ def client(name, fresh=False, raw=False, forever=False, split=False, modern=Fals
         if fresh then makeNew(false) end
         function a:drawSync(s,status) active=s end
         a:initGuildSync()
+        messages={} -- Ignore the initial list import when testing sync chat.
         assert(not a:syncRunning())
         function start() a:requestGuildSync() end
         function version() return BIStDB.downloadedLists[key] end
@@ -230,8 +231,7 @@ def test_forever_names():
     for c in (a,b):
         assert c.eval(b"#active.list")==1
         assert c.eval(b"active.list[1].channels.GUILD==active.list[1].channels.PARTY")
-        c.execute(b'a:syncCommand("log")')
-        assert "ECHO F / GUILD" in log(c) and "ECHO F / PARTY" in log(c)
+        assert c.eval(b"#messages")==1,log(c)
     select(a,b)
     b.execute(b"a:answerSync(true)")
     step(45)
@@ -349,7 +349,8 @@ def test_stream():
             continue
         assert counts[b"K"]==2 and not counts[b"D"], (scenario,counts,log(a),log(b))
         assert dict(a.globals().BIStDB.downloadedLists.items())==dict(b.globals().BIStDB.downloadedLists.items()),scenario
-        if scenario=="dates":assert not paths
+        if scenario=="dates":
+            assert not paths and log(b).count("Only dates changed")==1,log(b)
         elif scenario in ("instance","no_probe","silent"):assert paths=={b"GUILD"},scenario
         elif scenario in ("blocked","missing","throttle"):assert paths=={b"GUILD",b"WHISPER"},scenario
         else:assert paths=={b"WHISPER"},scenario
@@ -383,8 +384,11 @@ def test_dictionary():
         step(650)
         assert len(streams)==1, (scenario,log(a),log(b))
         for c in (a,b):
-            c.execute(b'a:syncCommand("log")')
-            assert ("dictionary " in log(c)) == (scenario in ("different","damage")), scenario
+            assert all(item not in log(c) for item in
+                       ("dictionary ", "legacy", "TX ", "RX ", "ECHO ", "packets", "throttle ", "+0.0s")),log(c)
+        if scenario=="different":
+            assert log(b).count("Lists updated")==1 and log(a).count("Peer confirmed")==1
+            assert "100%" in log(b) and "100%" in log(a)
         records=streams[0].split(b"#")[0].split(b"~")
         assert any(r.startswith(b"E") for r in records)==(scenario in ("different","damage"))
         result=dict(b.globals().BIStDB.downloadedLists.items())
@@ -406,8 +410,8 @@ def run():
     start(a,b)
     step(3)
     for c in (a,b):
-        c.execute(b'a:syncCommand("log")')
-        assert c.eval(b'#active.list')==1 and "RX F / GUILD" in log(c) and "TX P / GUILD" in log(c),log(c)
+        assert c.eval(b'#active.list')==1 and c.eval(b"#messages")==1,log(c)
+    assert counts[b"F"]==2 and counts[b"P"]==2
     select(a,b)
     b.execute(b"a:answerSync(true)")
     step(40)
@@ -419,10 +423,9 @@ def run():
     a.execute(b'''
         receive("B","P "..active.token.." invalid","GUILD")
         receive("B","F 1234","GUILD")
-        a:syncCommand("log")
+        assert(not a:syncCommand("log") and not a:syncCommand("debug"))
     ''')
-    assert a.eval(b"#active.list")==0 and "RX P / GUILD" in log(a)
-    assert "P / format" in log(a) and "RX / format" in log(a) and "ECHO F" in log(a)
+    assert a.eval(b"#active.list")==0 and a.eval(b"#messages")==1,log(a)
     print("Simultaneous guild searches and invalid messages")
     for gap in (1, 9, 30, 59, 70):
         for first in (0,1):
@@ -475,21 +478,19 @@ def run():
     assert counts[b"K"]==2 and counts[b"R"]==0 and not a.eval(b"a:syncRunning()"),log(b)
     reset()
     a=client("A")
-    a.execute(b'a:syncCommand("debug")')
     start(a)
     a.execute(b'receive("X","F 12344321","WHISPER")')
     a.execute(b'assert(not watcher.events.BN_CHAT_MSG_ADDON)')
     step(61)
-    assert not counts[b"P"] and "TX F" in log(a) and not a.eval(b"a:syncRunning()"),log(a)
-    a.execute(b'a:syncCommand("log")')
-    assert log(a).count("TX F")==4
+    assert not counts[b"P"] and counts[b"F"]==2 and not a.eval(b"a:syncRunning()"),log(a)
+    assert "TX F" not in log(a) and a.eval(b"#messages")==2,log(a)
     a.execute(b'guild=nil')
     start(a)
     assert "No channels" in log(a),log(a)
     a.execute(b'guild="G" C_ChatInfo.SendAddonMessage=function() return 7 end')
     start(a)
     step(18)
-    assert "GUILD / 7" in log(a) and not a.eval(b"a:syncRunning()")
+    assert log(a).count("Send failed")==1 and "GUILD / 7" not in log(a) and not a.eval(b"a:syncRunning()")
     reset()
     a,b=client("A",True),client("B")
     start(a)
@@ -497,7 +498,7 @@ def run():
     select(a,b)
     step(36)
     assert not counts[b"M"] and not b.eval(b"a:syncRunning()") and not a.eval(b"a:syncRunning()")
-    print("Deduplication, decline, identical lists, diagnostics, unknown senders, errors, timeout")
+    print("Deduplication, decline, identical lists, quiet chat, unknown senders, errors, timeout")
     reset()
     a,b=client("A",True),client("B")
     drop=True
