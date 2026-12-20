@@ -17,6 +17,20 @@ for _, class in ipairs(BISt_classes) do
     end
 end
 
+-- Unlike the current catalog, this dictionary is fixed across daily builds.
+-- An absent or different dictionary still permits the original stream format.
+local dictionary = addon.syncRows
+local function dictionaryChecksum()
+    if not dictionary then return end
+    local hashes = {}
+    for i,key in ipairs(keys) do
+        if type(dictionary[key])~="string" then return end
+        hashes[i]=addon.dataChecksum(key.."|"..dictionary[key])
+    end
+    return addon.dataChecksum(table.concat(hashes))
+end
+local dictionaryID = dictionaryChecksum()
+
 local function guildID()
     if not IsInGuild or not IsInGuild() then return end
     local name, _, _, realm = GetGuildInfo("player")
@@ -113,17 +127,15 @@ local function playerName()
 end
 
 local function channel(key)
-    if type(key) == "number" then return "Battle.net" end
     return public[key] and key or "WHISPER"
 end
 
 local function label(key)
     return ({GUILD=L.SyncGuild, PARTY=L.SyncParty, RAID=L.SyncRaid,
-        INSTANCE_CHAT=L.SyncInstance, WHISPER="WoW"})[channel(key)] or "Battle.net"
+        INSTANCE_CHAT=L.SyncInstance, WHISPER="WoW"})[channel(key)]
 end
 
--- Map each transport to its allowed destination. Never accept a whisper
--- from an arbitrary character or a Battle.net game ID outside this set.
+-- Only online WoW friends can initiate discovery by whisper.
 local function destinations(friends)
     local result = {}
     if guildID() then result.GUILD = true end
@@ -137,42 +149,16 @@ local function destinations(friends)
         end
     end
     if friends == false then return result end
-    local function add(name, online, realm, key)
-        local id = fullName(name, realm)
+    local function add(name, online)
+        local id = fullName(name)
         if id and id ~= me and readable(online) and online then
-            result[key or id] = id
+            result[id] = id
         end
     end
     if C_FriendList and C_FriendList.GetNumFriends and C_FriendList.GetFriendInfoByIndex then
         for i=1,C_FriendList.GetNumFriends() do
             local info = C_FriendList.GetFriendInfoByIndex(i)
             if info then add(info.name, info.connected) end
-        end
-    end
-    local bn = C_BattleNet
-    if BNGetNumFriends and bn then
-        local function addGame(game)
-            if not game or not readable(game.clientProgram) or game.clientProgram ~= (BNET_CLIENT_WOW or "WoW")
-                or not readable(game.isOnline) or not game.isOnline
-                or not readable(game.isAppearOffline) or game.isAppearOffline
-                or not readable(game.wowProjectID) or (game.wowProjectID and game.wowProjectID ~= WOW_PROJECT_ID)
-                or not readable(game.gameAccountID) or not readable(game.realmName) then return end
-            local account = game.gameAccountID
-            if bn.SendGameData and type(account) == "number" and account ~= 0 then
-                add(game.characterName, true, game.realmName, account)
-            elseif game.realmName and game.realmName == GetRealmName() then
-                add(game.characterName, true, game.realmName)
-            end
-        end
-        for i=1,(BNGetNumFriends() or 0) do
-            -- The main presence can be populated even when the per-game list is empty.
-            local friend = bn.GetFriendAccountInfo and bn.GetFriendAccountInfo(i)
-            if friend then addGame(friend.gameAccountInfo) end
-            if bn.GetFriendNumGameAccounts and bn.GetFriendGameAccountInfo then
-                for j=1,(bn.GetFriendNumGameAccounts(i) or 0) do
-                    addGame(bn.GetFriendGameAccountInfo(i,j))
-                end
-            end
         end
     end
     return result
@@ -259,9 +245,7 @@ local function send(key, message, passive, direct)
 
     local ok, result, wrapped
     local ch = channel(key)
-    if ch == "Battle.net" then
-        ok, result, wrapped = pcall(C_BattleNet.SendGameData, key, prefix, message)
-    elseif ch == "WHISPER" then
+    if ch == "WHISPER" then
         ok, result, wrapped = pcall(C_ChatInfo.SendAddonMessage, prefix, message, ch, key)
     else
         ok, result, wrapped = pcall(C_ChatInfo.SendAddonMessage, prefix, message, ch)
@@ -298,12 +282,11 @@ end
 -- a probe and fall back to the original route on failure or inside instances.
 local function canWhisper()
     return session.peer and IsInInstance and not IsInInstance()
-        and (type(session.peer.key)~="number" or session.peer.wowName or session.peer.name:find(" ",1,true))
 end
 
 local function directPacket(op,args)
     local peer=session.peer
-    return send(peer.wowName or peer.name, op.." "..session.token..(args and " "..args or ""), false, true)
+    return send(peer.name, op.." "..session.token..(args and " "..args or ""), false, true)
 end
 
 local function packet(op, args)
@@ -375,14 +358,14 @@ local function probe(key, name, token, now)
         if when < first then first = when end
         if when > last then last = when end
     end
-    local version = (addon.AddonNameAndVersion or ""):match("%d+%.%d+%.%d+") or "2.7.0"
+    local version = (addon.AddonNameAndVersion or ""):match("%d+%.%d+%.%d+") or "2.8.0"
     if send(key, table.concat({"P",token,playerID,first,last,version}," "), true) then
         offered[id] = {token=token, at=now, untilTime=now+130, guild=guildID()}
     end
 end
 
 local function priority(key)
-    return ({WHISPER=1, ["Battle.net"]=2, PARTY=3, RAID=4, INSTANCE_CHAT=5, GUILD=6})[channel(key)]
+    return ({WHISPER=1, PARTY=2, RAID=3, INSTANCE_CHAT=4, GUILD=5})[channel(key)]
 end
 
 local function found(key, name, args)
@@ -403,7 +386,6 @@ local function found(key, name, args)
         log(info, #session.list>10)
     end
     peer.channels[key] = name
-    if type(key)~="number" then peer.wowName=name end
     if not peer.key or priority(key)<priority(peer.key) then
         peer.name, peer.key, peer.channel = name, key, label(key)
     end
@@ -411,7 +393,8 @@ local function found(key, name, args)
 end
 
 local function invite(key, name, token, target, now)
-    local stream = target==playerID.." S"
+    local id,requested = target:match("^(%x+) S (%x+)$")
+    local stream = target==playerID.." S" or (id==playerID and #requested==8)
     if not stream and target ~= playerID then return end
     local item = offered[name.."|"..tostring(key)]
     if not item or item.token ~= token or item.untilTime < now or not available(key,name)
@@ -428,6 +411,7 @@ local function invite(key, name, token, target, now)
     end
     begin("invite", token)
     session.stream=stream
+    session.dict=requested==dictionaryID and dictionaryID or nil
     session.peer = {key=key, name=name, channel=label(key)}
     session.deadline = now+30
     show(L.SyncInvite.." "..name.." / "..label(key), true)
@@ -449,11 +433,14 @@ function addon:selectSyncPeer(peer)
     redraw()
     local major,minor=peer.version:match("^(%d+)%.(%d+)")
     session.stream=tonumber(major)>2 or (major=="2" and tonumber(minor)>=7)
-    control("I", peer.id..(session.stream and " S" or ""), function() session.deadline=GetTime()+40 end)
+    if tonumber(major)>2 or (major=="2" and tonumber(minor)>=8) then session.dict=dictionaryID end
+    local suffix=session.dict and " S "..session.dict or (session.stream and " S" or "")
+    control("I", peer.id..suffix, function() session.deadline=GetTime()+40 end)
 end
 
 local function transfer()
     local now = GetTime()
+    trace(session.dict and "dictionary "..session.dict or "legacy")
     session.mode, session.deadline, session.nextSend = "transfer", now+3600, now
     session.tx = {page=1, wanted={}, total=0, done=0, deadline=now+120}
     rx = {sender=session.peer.name, deadline=now+30, manifest={}, tries=0}
@@ -474,7 +461,7 @@ function addon:answerSync(accept)
     current = buildCatalog()
     if not current then return stop(L.SyncCatalog,true) end
     session.deadline=GetTime()+9
-    control("Y", session.stream and "S" or nil, transfer)
+    control("Y", session.dict and "S "..session.dict or (session.stream and "S" or nil), transfer)
 end
 
 -- Stream format for 2.7+. The request bit mask defines the record order.
@@ -511,6 +498,95 @@ local function groupRows(records)
     return table.concat(records,"~").."#"..table.concat(columns,"#")
 end
 
+-- E records keep all separators. _ repeats the row in place, @n copies
+-- row n. After +, A..Z select items in that row and digits followed by
+-- a dot insert an ID. A colon replaces the enchant, including clearing it.
+local function slotPatch(body,base)
+    local refs,rows=references(base)
+    local bySlot={}
+    for i,r in ipairs(rows) do
+        local slot,values,enchant=r:match("^([^:]+):([^:]+):(.*)$")
+        if slot then
+            local map={}
+            local k=0
+            for v in values:gmatch("[^,]+") do
+                k=k+1
+                if k<=26 then map[v]=string.char(64+k) end
+            end
+            local choices=bySlot[slot] or {}
+            choices[#choices+1]={index=i, items=map, enchant=enchant}
+            bySlot[slot]=choices
+        end
+    end
+    local i=0
+    return (body:gsub("[^=;/]+",function(r)
+        i=i+1
+        if rows[i]==r then return "_" end
+        if refs[r] then return "@"..refs[r] end
+        local slot,values,enchant=r:match("^([^:]+):([^:]+):(.*)$")
+        if not bySlot[slot] then return r end
+        if #values>2048 then return r end
+        local best=r
+        for _,ref in ipairs(bySlot[slot]) do
+            local items={}
+            for v in values:gmatch("[^,]+") do
+                if #v>7 or #items>=256 then return r end
+                items[#items+1]=ref.items[v] or (v..".")
+            end
+            local prefixRow=ref.index==i and "" or "@"..ref.index
+            local suffix=enchant==ref.enchant and "" or ":"..enchant
+            local choice=prefixRow.."+"..table.concat(items)..suffix
+            if #choice<#best then best=choice end
+        end
+        return best
+    end))
+end
+
+local function restoreSlotPatch(body,base)
+    local _,rows=references(base)
+    local i=0
+    local size=0
+    local function restore(r)
+        if r=="_" then return assert(rows[i]) end
+        local idx=r:match("^@(%d+)$")
+        if idx then return assert(rows[tonumber(idx)]) end
+        local which,patch=r:match("^(@?%d*)%+(.+)$")
+        if not patch then return r end
+        if which~="" and not which:match("^@%d+$") then error("Invalid slot reference") end
+        local original=assert(rows[tonumber(which:sub(2)) or i])
+        local slot,values,enchant=original:match("^([^:]+):([^:]+):(.*)$")
+        if not slot then error("Invalid reference row") end
+        local items={}
+        for v in values:gmatch("[^,]+") do items[#items+1]=v end
+        local ids,extra=patch:match("^([^:]+):(.*)$")
+        local encoded=ids or patch
+        local out={}
+        local pos=1
+        while pos<=#encoded do
+            if #out>=256 then error("Too many items") end
+            local c=encoded:byte(pos)
+            if c>=65 and c<=90 then
+                out[#out+1]=assert(items[c-64])
+                pos=pos+1
+            else
+                local finish=assert(encoded:find(".",pos,true))
+                local item=encoded:sub(pos,finish-1)
+                if #item>7 or not item:match("^%d+$") then error("Invalid item ID") end
+                out[#out+1]=item
+                pos=finish+1
+            end
+        end
+        return slot..":"..table.concat(out,",")..":"..(extra or enchant)
+    end
+    return (body:gsub("[^=;/]+",function(r)
+        i=i+1
+        local expanded=restore(r)
+        size=size+#expanded+1
+        if size>maxBody+1 then error("Too large") end
+        return expanded
+    end))
+end
+
 local function packStream(bits, baseID)
     local records = {}
     for i=1,#keys do
@@ -520,12 +596,16 @@ local function packStream(bits, baseID)
             if baseID==current.baseID then mode="B"
             elseif rx.manifest[i] and rx.manifest[i]:sub(13)==current.hashes[i] then mode="C" end
             local record="L"..body
+            if session.dict then
+                local patch=slotPatch(body,dictionary[keys[i]])
+                if #patch<#body then record="E"..patch end
+            end
             if mode and base~="" then
                 local byRow=references(base)
                 local patch=body:gsub("[^=;/]+",function(row)
                     if #row>5 and byRow[row] then return "@"..byRow[row] end
                 end)
-                if #patch<#body then record=mode..patch end
+                if #patch+1<#record then record=mode..patch end
             end
             records[#records+1]=record
             coroutine.yield()
@@ -565,7 +645,9 @@ local function unpackStream()
             local body=layout:sub(offset+1,last-1):gsub("[^=;/]+",fill)
             offset=last+1
             if #body>maxBody then return end
-            if mode=="B" or mode=="C" then
+            if mode=="E" and session.dict then
+                body=restoreSlotPatch(body,dictionary[keys[i]])
+            elseif mode=="B" or mode=="C" then
                 local _, rows=references(mode=="B" and current.base[i] or current.bodies[i])
                 local size=#body
                 body=body:gsub("@(%d+)",function(id)
@@ -957,7 +1039,7 @@ function addon:requestGuildSync()
     for _, key in ipairs({"GUILD","PARTY","RAID","INSTANCE_CHAT"}) do
         if counts[key] then names[#names+1] = label(key) end
     end
-    names[#names+1] = ("WoW %d / Battle.net %d"):format(counts.WHISPER or 0, counts["Battle.net"] or 0)
+    names[#names+1] = ("WoW %d"):format(counts.WHISPER or 0)
     session.channels = table.concat(names, " + ")
     show(L.SyncStart,true)
     log(session.channels)
@@ -977,16 +1059,10 @@ local function onEvent(_,event,tag,message,ch,sender)
     local op, token, args = message:match("^(%u) (%x+) ?(.*)$")
     if not token or #token~=8 then return trace("RX / format / "..#message.." B") end
     if op~="F" and op~="I" and (not session or token~=session.token) then return end
-    local key, name
-    if event=="BN_CHAT_MSG_ADDON" then
-        if type(sender)~="number" then return end
-        key = sender
-        if session and session.peer and session.peer.key==key then name=session.peer.name
-        else name=destinations()[key] end
-    else
-        name=fullName(sender)
-        if ch=="WHISPER" then key=name elseif public[ch] then key=ch end
-    end
+    if event~="CHAT_MSG_ADDON" then return end
+    local name=fullName(sender)
+    local key
+    if ch=="WHISPER" then key=name elseif public[ch] then key=ch end
     if not name then return trace("RX "..op.." / "..event.." / missing sender / "..tostring(ch)) end
     if not key then return trace("RX "..op.." / "..event.." / unknown channel / "..tostring(ch)) end
     if name==me then
@@ -1002,7 +1078,7 @@ local function onEvent(_,event,tag,message,ch,sender)
         if op=="P" and not session.finished then found(key,name,args) end
         return
     end
-    if session.stream and event=="CHAT_MSG_ADDON" and ch=="WHISPER" and name==(session.peer.wowName or session.peer.name) then
+    if session.stream and ch=="WHISPER" and name==session.peer.name then
         if op=="W" then session.directSeen=true return end
         if op=="T" and session.mode=="transfer" and rx.direct then return receive(op,args,now) end
     end
@@ -1010,7 +1086,8 @@ local function onEvent(_,event,tag,message,ch,sender)
     if op=="X" then return stop(name.." / "..L.SyncStop) end
     if session.mode=="waiting" then
         if op=="Y" then
-            session.stream=session.stream and args=="S"
+            session.dict=session.dict and args=="S "..session.dict and session.dict or nil
+            session.stream=session.stream and (args=="S" or session.dict~=nil)
             transfer()
         elseif op=="N" then stop(name.." / "..L.SyncDeclined)
         elseif op=="B" then stop(name.." / "..L.SyncBusy) end
@@ -1029,6 +1106,5 @@ function addon:initGuildSync()
     playerID = addon.dataChecksum(UnitGUID("player") or me)
     frame:SetScript("OnEvent",onEvent)
     frame:RegisterEvent("CHAT_MSG_ADDON")
-    frame:RegisterEvent("BN_CHAT_MSG_ADDON")
     frame:RegisterEvent("PLAYER_REGEN_DISABLED")
 end

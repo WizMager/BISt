@@ -14,7 +14,7 @@
 ## Notes-zhTW: WoW Forever 全專精 BiS 清單和物品提示。
 ## Author: Hellixoid
 ## Author: Dweem
-## Version: 2.7.0
+## Version: 2.8.0
 ## SavedVariables: BIStDB
 ## SavedVariablesPerCharacter: BIStCharDB
 ## Category: Equipment
@@ -63,6 +63,7 @@ AutoData.lua
 LiveLists.lua
 lib\BIStInflate.lua
 JsonImport.lua
+SyncDictionary.lua
 GuildSync.lua
 Bislist.lua
 Settings.lua

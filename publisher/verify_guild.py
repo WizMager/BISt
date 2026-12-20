@@ -18,8 +18,8 @@ drop = corrupt = False
 
 def send(name, tag, msg, channel, target=None):
     global drop, corrupt
-    assert channel in (b"GUILD", b"WHISPER", b"PARTY", b"RAID", b"INSTANCE_CHAT", b"BN") and tag == b"BIStSync2"
-    assert (channel in (b"WHISPER", b"BN")) == bool(target)
+    assert channel in (b"GUILD", b"WHISPER", b"PARTY", b"RAID", b"INSTANCE_CHAT") and tag == b"BIStSync2"
+    assert (channel == b"WHISPER") == bool(target)
     traffic.append((name,channel,target,msg[:1]))
     assert len(msg) <= 240
     counts[msg[:1]] += 1
@@ -44,16 +44,12 @@ def step(seconds):
         while queue:
             who, msg, channel, target = queue.popleft()
             for client in clients:
-                if channel == b"BN":
-                    if target == client.globals().account:
-                        client.eval(b"receive")(who[0] * (-1 if target < 0 else 1), msg, channel)
-                    continue
                 if target and target != client.globals().whisperName:
                     continue
                 client.eval(b"receive")(who, msg, channel)
 
 
-def client(name, fresh=False, raw=False, forever=False, split=False, modern=False):
+def client(name, fresh=False, raw=False, forever=False, split=False, modern=False, newest=False, mismatch=False):
     lua = LuaRuntime(encoding=None)
     g = lua.globals()
     g.identity = name.encode()
@@ -61,7 +57,7 @@ def client(name, fresh=False, raw=False, forever=False, split=False, modern=Fals
     g.forever, g.split = forever, split
     g.clock = lambda: now
     g.outgoing = send
-    g.zipBytes = lambda body, method: zlib.compress(body)
+    g.zipBytes = lambda body, method, level=6: zlib.compress(body, level)
     g.encode64 = base64.b64encode
     g.decode64 = base64.b64decode
     lua.execute(b"""
@@ -80,18 +76,9 @@ def client(name, fresh=False, raw=False, forever=False, split=False, modern=Fals
         LE_PARTY_CATEGORY_INSTANCE, LE_PARTY_CATEGORY_HOME=2,1
         function IsInGroup(k) return k==group end
         function IsInRaid(k) return raid end
-        account=identity:byte(1)
         WOW_PROJECT_ID=forever and 18 or 12
-        bn={}
-        BNGetNumFriends=function() return #bn end
-        C_BattleNet={
-            GetFriendNumGameAccounts=function() return 1 end,
-            GetFriendGameAccountInfo=function(i)
-                return {isOnline=true,clientProgram="WoW",wowProjectID=project or WOW_PROJECT_ID,
-                    gameAccountID=bn[i]:byte(1),characterName=bn[i],realmName=forever and "" or "Other Realm"}
-            end,
-            SendGameData=function(id,tag,message) return outgoing(identity,tag,message,"BN",id) end
-        }
+        BNGetNumFriends=function() error("Unexpected Battle.net lookup") end
+        C_BattleNet={SendGameData=function() error("Unexpected Battle.net send") end}
         IsInGuild=function() return guild~=nil end
         GetRealmName=function() return forever and "" or "Server" end
         GetNormalizedRealmName=GetRealmName
@@ -119,9 +106,7 @@ def client(name, fresh=False, raw=False, forever=False, split=False, modern=Fals
         end
         function tick() if watcher.OnUpdate then watcher:OnUpdate() end end
         function receive(name, data, channel)
-            if channel=="BN" and watcher.events.BN_CHAT_MSG_ADDON then
-                watcher:OnEvent("BN_CHAT_MSG_ADDON","BIStSync2",data,channel,name)
-            elseif watcher.events.CHAT_MSG_ADDON then
+            if watcher.events.CHAT_MSG_ADDON then
                 watcher:OnEvent("CHAT_MSG_ADDON","BIStSync2",data,channel,name)
             end
         end
@@ -134,11 +119,15 @@ def client(name, fresh=False, raw=False, forever=False, split=False, modern=Fals
     """)
     for module in ("BISt_classes", "Locales/enUS", "Localization", "Config", "lib/BIStInflate",
                    "LiveLists", "JsonImport", "GuildSync", "GuildData"):
+        if module=="GuildSync" and newest:
+            lua.execute((ROOT / "BISt/SyncDictionary.lua").read_bytes())
+            if mismatch:
+                lua.execute(b'BIStAddon.syncRows["wh|Mage|Arcane|Sets"]="unavailable"')
         lua.execute((ROOT / "BISt" / (module + ".lua")).read_bytes())
     if raw:
         g.C_EncodingUtil = None
     g.fresh = fresh
-    g.buildVersion=b"BISt 2.7.0" if modern else b"BISt 2.6.3"
+    g.buildVersion=b"BISt 2.8.0" if newest else b"BISt 2.7.0" if modern else b"BISt 2.6.3"
     lua.execute(b"""
         a=BIStAddon
         a.AddonNameAndVersion=buildVersion
@@ -168,6 +157,8 @@ def client(name, fresh=False, raw=False, forever=False, split=False, modern=Fals
         function start() a:requestGuildSync() end
         function version() return BIStDB.downloadedLists[key] end
     """)
+    if newest:
+        assert not lua.eval(b"watcher.events.BN_CHAT_MSG_ADDON")
     clients.append(lua)
     return lua
 
@@ -212,11 +203,10 @@ def pair(a,b):
 def test_forever_names():
     for ch, init in [(b"GUILD", b""), (b"PARTY", b"guild=nil group=1"),
                      (b"RAID", b"guild=nil group=1 raid=true"),
-                     (b"WHISPER", b"guild=nil friends={other}"),
-                     (b"BN", b"guild=nil bn={other}")]:
+                     (b"WHISPER", b"guild=nil friends={other}")]:
         reset()
         a=client("Mage North", True, forever=True)
-        b=client("Mage South" if ch!=b"BN" else "Zen South",forever=True,split=True)
+        b=client("Mage South",forever=True,split=True)
         for c,other in ((a,b),(b,a)):
             c.globals().other=other.globals().identity
             c.execute(init)
@@ -246,7 +236,7 @@ def test_forever_names():
     b.execute(b"a:answerSync(true)")
     step(45)
     assert version(a)==version(b) and counts[b"K"]==2
-    print("Forever project 18, no realm, surnames, five routes, simultaneous guild and party")
+    print("Forever project 18, no realm, surnames, four routes, simultaneous guild and party")
 
 
 def test_throttle():
@@ -368,28 +358,49 @@ def test_stream():
     print("2.7 stream, shared rows, different ZIPs, channel fallback, repair, validation, consent")
 
 
+def test_dictionary():
+    for scenario in ("different", "mismatch", "legacy", "reverse", "damage"):
+        reset()
+        a=client("Mage North", forever=True, modern=True, newest=scenario!="legacy")
+        b=client("Mage South", forever=True, modern=True, newest=scenario!="reverse",
+                 mismatch=scenario=="mismatch")
+        a.execute(b"""
+            makeNew(true)
+            BIStAuto[key]=BIStAuto[key]:gsub("Head:(%d+),(%d+)([^:]*):[is%d,]*",
+                "Head:%2,1234567,%1%3:s12345",1)
+            BIStGuildLists=BIStAuto
+            BIStDB.downloadedLists={} a.liveDates={} a:loadFreshLists()
+        """)
+        before=dict(b.globals().BIStDB.downloadedLists.items())
+        streams=[]
+        def compress(body, method, level=6):
+            streams.append(body)
+            if scenario=="damage":
+                body=body.replace(b"@", b"@999999", 1)
+            return zlib.compress(body,level)
+        a.globals().C_EncodingUtil.CompressString=compress
+        pair(b,a)
+        step(650)
+        assert len(streams)==1, (scenario,log(a),log(b))
+        for c in (a,b):
+            c.execute(b'a:syncCommand("log")')
+            assert ("dictionary " in log(c)) == (scenario in ("different","damage")), scenario
+        records=streams[0].split(b"#")[0].split(b"~")
+        assert any(r.startswith(b"E") for r in records)==(scenario in ("different","damage"))
+        result=dict(b.globals().BIStDB.downloadedLists.items())
+        if scenario=="damage":
+            assert before==result and counts[b"K"]<2
+        else:
+            assert counts[b"K"]==2 and result==dict(a.globals().BIStDB.downloadedLists.items()),scenario
+    print("2.8 dictionary, changed rows, mismatched dictionary, 2.7 peers and damaged references")
+
+
 def run():
     global drop, corrupt
+    test_dictionary()
     test_stream()
     test_throttle()
     test_forever_names()
-    reset()
-    a,b=client("A",True),client("B")
-    for c in (a,b):
-        c.execute(b'''
-            guild=nil
-            account=-account
-            bn={identity=="A" and "B" or "A"}
-            C_BattleNet.GetFriendAccountInfo=function(i)
-                local g=C_BattleNet.GetFriendGameAccountInfo(i,1)
-                g.gameAccountID=-g.gameAccountID
-                return {gameAccountInfo=g}
-            end
-            C_BattleNet.GetFriendNumGameAccounts=function() return 0 end
-        ''')
-    pair(a,b)
-    step(40)
-    assert version(a)==version(b) and counts[b"K"]==2, (log(a),log(b))
     reset()
     a,b=client("A", True), client("B")
     start(a,b)
@@ -412,7 +423,7 @@ def run():
     ''')
     assert a.eval(b"#active.list")==0 and "RX P / GUILD" in log(a)
     assert "P / format" in log(a) and "RX / format" in log(a) and "ECHO F" in log(a)
-    print("Main Battle.net presence, signed account IDs and simultaneous guild searches")
+    print("Simultaneous guild searches and invalid messages")
     for gap in (1, 9, 30, 59, 70):
         for first in (0,1):
             reset()
@@ -436,8 +447,7 @@ def run():
             assert not a.eval(b"a:syncRunning()") and not b.eval(b"a:syncRunning()")
     print("Both directions, delays 1/9/30/59/70s, no lists until consent, third client excluded")
     for ch, init in [(b"PARTY", b"group=1"), (b"RAID", b"group=1 raid=true"),
-                     (b"INSTANCE_CHAT", b"group=2"), (b"WHISPER", b'friends={"A","B"}'),
-                     (b"BN", b'bn={identity=="A" and "B" or "A"}')]:
+                     (b"INSTANCE_CHAT", b"group=2"), (b"WHISPER", b'friends={"A","B"}')]:
         reset()
         a,b=client("A",True),client("B")
         for c in (a,b):
@@ -446,11 +456,11 @@ def run():
         step(35)
         assert version(a)==version(b), (ch,log(a),log(b))
         assert {t[1] for t in traffic}=={ch}
-    print("Party, raid, instance, WoW whispers and cross-realm Battle.net")
+    print("Party, raid, instance and WoW whispers")
     reset()
     a,b=client("A",True),client("B")
     for c in (a,b):
-        c.execute(b'group=1 friends={"A","B"} bn={identity=="A" and "B" or "A"}')
+        c.execute(b'group=1 friends={"A","B"}')
     start(a)
     step(3)
     assert a.eval(b"#active.list")==1
@@ -468,12 +478,12 @@ def run():
     a.execute(b'a:syncCommand("debug")')
     start(a)
     a.execute(b'receive("X","F 12344321","WHISPER")')
-    a.execute(b'receive(77,"F 12344321","BN")')
+    a.execute(b'assert(not watcher.events.BN_CHAT_MSG_ADDON)')
     step(61)
     assert not counts[b"P"] and "TX F" in log(a) and not a.eval(b"a:syncRunning()"),log(a)
     a.execute(b'a:syncCommand("log")')
     assert log(a).count("TX F")==4
-    a.execute(b'guild=nil project=1 bn={"B"}')
+    a.execute(b'guild=nil')
     start(a)
     assert "No channels" in log(a),log(a)
     a.execute(b'guild="G" C_ChatInfo.SendAddonMessage=function() return 7 end')

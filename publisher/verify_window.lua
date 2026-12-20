@@ -175,7 +175,7 @@ addon:closeSettings()
 local chosen, accepted
 function addon:selectSyncPeer(p) chosen=p end
 function addon:answerSync(ok) accepted=ok end
-local players={mode="search", list={},channels="WoW + Battle.net"}
+local players={mode="search", list={},channels="Guild + WoW"}
 for i=1,7 do
     players.list[i]={name="Player"..i, channel="Guild", version="2.6.0", first="2026-12-17",last="2026-12-17"}
 end
