@@ -66,6 +66,15 @@ end
 local function newItemButton()
     local btn = CreateFrame("Button", nil, content)
     btn:SetSize(ICON, ICON)
+    btn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    btn:SetScript("OnClick", function(self, button)
+        if button == "RightButton" then
+            GameTooltip:Hide()
+            BIStAddon:openItemLink(main_frame, self.itemID)
+        elseif button == "LeftButton" and self.itemLink then
+            SetItemRef(self.itemLink, self.itemLink, "LeftButton")
+        end
+    end)
     btn.rim = W.tile(btn)
     btn.tex = btn:CreateTexture(nil, "ARTWORK")
     btn.tex:SetPoint("TOPLEFT", 2, -2)
@@ -100,7 +109,7 @@ local function clearItem(btn)
     W.color(btn.rim, "SetVertexColor", C.border)
     btn:SetScript("OnEnter", nil)
     btn:SetScript("OnLeave", nil)
-    btn:SetScript("OnClick", nil)
+    btn.itemLink = nil
 end
 
 -- GetItemInfo was removed from the global namespace on the modern engine
@@ -132,7 +141,7 @@ local function fillItemButton(btn, item_id, withCheck)
         end
         if bindType == 2 then btn.boe:Show() end
         if withCheck then btn.check:Show() end
-        btn:SetScript("OnClick", function() if link then SetItemRef(link, link, "LeftButton") end end)
+        btn.itemLink = link
         btn:SetScript("OnEnter", function(self)
             GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
             local ok = link and pcall(GameTooltip.SetHyperlink, GameTooltip, link)

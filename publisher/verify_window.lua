@@ -11,13 +11,17 @@ for method in ([[
     RegisterEvent SetToplevel SetMovable SetResizable SetResizeBounds
     AddMaskTexture RemoveMaskTexture EnableMouseWheel SetOrientation
     SetThumbTexture SetValueStep SetMinMaxValues SetValue SetObeyStepOnDrag
-    StopMovingOrSizing SetAutoFocus SetMaxBytes SetCursorPosition ClearFocus HighlightText SetWordWrap
+    StopMovingOrSizing SetAutoFocus SetMaxBytes SetCursorPosition SetWordWrap
 ]]):gmatch("%S+") do Frame[method] = noop end
-function CreateFrame(kind)
-    local f = setmetatable({kind=kind, scripts={}, shown=true, points={}}, {__index=Frame})
+function CreateFrame(kind, name, parent)
+    local f = setmetatable({kind=kind, parent=parent, scripts={}, shown=true, points={}}, {__index=Frame})
     frames[#frames+1] = f
     return f
 end
+function Frame:RegisterForClicks(...) self.clicks=table.concat({...}, ",") end
+function Frame:SetFocus() self.focused=true end
+function Frame:ClearFocus() self.focused=false self:fire("OnEditFocusLost") end
+function Frame:HighlightText(first,last) self.selected=first==nil and last==nil end
 function Frame:SetScript(key, fn) self.scripts[key] = fn end
 function Frame:HookScript(key, fn)
     local prev = self.scripts[key]
@@ -88,6 +92,7 @@ for i,slot in ipairs({"Head","Neck","Shoulder","Back","Chest","Wrist","Hands","W
     rows[i] = slot .. ":" .. table.concat(ids, ",") .. ":"
 end
 BIStGuildLists = {["wowtbc|Mage|Arcane|Sets"]="2026-12-15 07:54 UTC|5431=" .. table.concat(rows,";")}
+BIStGuildLists["wh|Mage|Arcane|Sets"]=BIStGuildLists["wowtbc|Mage|Arcane|Sets"]:gsub("Head:101,", "Head:278457,")
 addon:initDb()
 addon:initConfig()
 addon:initBislists()
@@ -126,6 +131,63 @@ print("Verified T1 grid, locale switching, scroll bounds and delayed icons")
 -- Escape hides a UISpecialFrames entry directly, bypassing closeMainFrame.
 local main, W = addon:getMainFrame(), addon.Widgets
 assert(UISpecialFrames[1] == "BIStMainFrame")
+
+-- One reusable copy field for both sources. A recycled button must never
+-- use the previous item while the new icon is loading.
+local firstItem, firstSlider, ref, box
+GameTooltip={Hide=noop}
+function SetItemRef(link, _, button)
+    assert(button=="LeftButton")
+    ref=link
+end
+for _,widget in ipairs(frames) do
+    if widget.itemID==101 and widget.shown then firstItem=widget end
+    if widget.kind=="Slider" and widget.shown and not firstSlider then firstSlider=widget end
+end
+assert(firstItem.clicks=="LeftButtonUp,RightButtonUp")
+firstItem:fire("OnClick","LeftButton")
+assert(ref=="item:101")
+local function checkLink(path)
+    local count=#frames
+    firstItem:fire("OnClick","RightButton")
+    if not box then
+        for i=count+1,#frames do
+            if frames[i].kind=="EditBox" then box=frames[i] end
+        end
+    else assert(#frames==count) end
+    assert(box and box.focused and box.selected and box.parent.parent:IsShown())
+    assert(box.text=="https://www.wowhead.com/forever/"..path,box.text)
+    assert(ref=="item:101")
+end
+addon:setLanguage("ruRU")
+checkGrid()
+checkLink("ru/item=101")
+box:fire("OnEscapePressed")
+assert(main:IsShown() and not box.parent.parent:IsShown() and not box.focused)
+firstSlider:fire("OnValueChanged",4)
+checkLink("ru/item=105")
+box:fire("OnEnterPressed")
+addon:changeDataSource("wh")
+checkGrid()
+checkLink("ru/item=278457")
+box:SetText("changed")
+box:fire("OnMouseUp")
+assert(box.selected and box.text=="https://www.wowhead.com/forever/ru/item=278457")
+main:Hide()
+assert(not box.parent.parent:IsShown() and not box.focused)
+addon:createMainFrame()
+addon:setLanguage("enUS")
+checkGrid()
+checkLink("item=278457")
+box.parent.parent:fire("OnMouseDown")
+assert(not box.parent.parent:IsShown() and not box.focused)
+firstItem:fire("OnClick","LeftButton")
+assert(ref=="item:278457")
+addon:changeDataSource("wowtbc")
+addon:setLanguage("auto")
+checkGrid()
+print("Verified WoW and Wowhead clicks, sources, slider reuse, language, selection and dismissal")
+
 local function checkEscape(first, expected)
     local count = 0
     for i = first, #frames do

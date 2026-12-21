@@ -64,7 +64,7 @@ end
 
 local importURL = "https://raw.githubusercontent.com/WizMager/BISt/data/bist-all.txt"
 local fileURL = "https://github.com/WizMager/BISt/releases/latest/download/AutoData.lua"
-local help, dialog
+local help, dialog, itemPopup
 
 local function modal(parent, title, height)
     local W, C = addon.Widgets, addon.Colors
@@ -84,7 +84,7 @@ local function modal(parent, title, height)
     W.bind(heading, title)
     local function close() overlay:Hide() end
     local button
-    if title == "Help" then
+    if title == "Help" or title == "Wowhead Forever" then
         button = W.iconButton(card, 26)
         button:SetPoint("TOPRIGHT", -8, -8)
         local icon = button:CreateTexture(nil, "ARTWORK")
@@ -110,26 +110,54 @@ local function line(card, y, value, accent)
     return text
 end
 
+local function setLink(box, value)
+    box.linkValue = value
+    box:SetMaxBytes(#value + 1) -- Leave room for the string terminator.
+    box:SetText(value)
+    box:SetCursorPosition(0)
+end
+
 local function link(overlay, y, value)
     local url = CreateFrame("EditBox", nil, overlay.card, "InputBoxTemplate")
     url:SetPoint("TOPLEFT", 20, -y)
     url:SetSize(390, 24)
     url:SetFont(addon.Widgets.fontPath, 12, "")
     url:SetAutoFocus(false)
-    url:SetMaxBytes(#value + 1) -- Leave room for the string terminator.
-    url:SetText(value)
-    url:SetCursorPosition(0)
+    if value then setLink(url, value) end
     url:SetScript("OnMouseUp", function(box)
-        box:SetText(value)
+        box:SetText(box.linkValue)
         box:HighlightText()
     end)
     url:SetScript("OnEscapePressed", function() overlay:Hide() end)
     url:SetScript("OnEditFocusLost", function(box)
-        box:SetText(value)
+        box:SetText(box.linkValue)
         box:SetCursorPosition(0)
         box:HighlightText(0, 0)
     end)
     overlay:HookScript("OnHide", function() url:ClearFocus() end)
+    return url
+end
+
+local wowheadPath = {
+    deDE="de/", esES="es/", esMX="es/", frFR="fr/", itIT="it/",
+    ptBR="pt/", ruRU="ru/", koKR="ko/", zhCN="cn/", zhTW="tw/",
+}
+
+function addon:openItemLink(parent, itemID)
+    if type(itemID) ~= "number" or itemID <= 0 then return end
+    self.Widgets.closeDropdown()
+    if not itemPopup then
+        itemPopup = modal(parent, "Wowhead Forever", 112)
+        line(itemPopup.card, 43, "CopyLink")
+        itemPopup.url = link(itemPopup, 68)
+        itemPopup:SetScript("OnMouseDown", function(frame) frame:Hide() end)
+        itemPopup.url:SetScript("OnEnterPressed", function() itemPopup:Hide() end)
+    end
+    local url = itemPopup.url
+    setLink(url, "https://www.wowhead.com/forever/" .. (wowheadPath[self.locale] or "") .. "item=" .. itemID)
+    itemPopup:Show()
+    url:SetFocus()
+    url:HighlightText()
 end
 
 function addon:openUpdateHelp(parent)
