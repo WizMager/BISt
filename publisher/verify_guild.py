@@ -127,7 +127,7 @@ def client(name, fresh=False, raw=False, forever=False, split=False, modern=Fals
     if raw:
         g.C_EncodingUtil = None
     g.fresh = fresh
-    g.buildVersion=b"BISt 2.8.1" if newest else b"BISt 2.7.0" if modern else b"BISt 2.6.3"
+    g.buildVersion=b"BISt 2.9.0" if newest else b"BISt 2.7.0" if modern else b"BISt 2.6.3"
     lua.execute(b"""
         a=BIStAddon
         a.AddonNameAndVersion=buildVersion
@@ -359,6 +359,54 @@ def test_stream():
     print("2.7 stream, shared rows, different ZIPs, channel fallback, repair, validation, consent")
 
 
+def test_combat():
+    # The other player must not press Stop, even when the combat notice is lost.
+    for scenario in ("sender", "receiver", "waiting", "lost", "lost_receiver", "throttled", "repair", "poll"):
+        reset()
+        sender=client("Mage North", forever=True, newest=True)
+        receiver=client("Mage South", forever=True, newest=True)
+        sender.execute(b"makeNew(true)")
+        before=version(receiver)
+        skipped=[]
+        def intercept(name,tag,body,ch,target=None):
+            if body.startswith(b"X ") and scenario.startswith("lost"): return 0
+            if body.startswith(b"X ") and scenario=="throttled" and ch==b"GUILD": return 3
+            if scenario=="repair" and body.startswith(b"T ") and not skipped:
+                skipped.append(True)
+                return 0
+            return send(name,tag,body,ch,target)
+        sender.globals().outgoing=receiver.globals().outgoing=intercept
+        if scenario=="waiting":
+            start(receiver)
+            step(2)
+            select(receiver,sender)
+        else:
+            pair(receiver,sender)
+            for _ in range(300):
+                if counts[b"T"]>=2: break
+                step(.1)
+            assert counts[b"T"]>=2 and receiver.eval(b"a:syncRunning()"),(scenario,counts)
+        if scenario=="repair":
+            step(350)
+            assert counts[b"H"] and counts[b"A"] and counts[b"U"]==1 and counts[b"K"]==2
+            assert version(sender)==version(receiver)
+            continue
+        actor,peer=(receiver,sender) if scenario in ("receiver","lost_receiver") else (sender,receiver)
+        actor.execute(b"combat=true tick()" if scenario=="poll" else b"fight(true)")
+        step(.3)
+        if not scenario.startswith("lost"):
+            assert not peer.eval(b"a:syncRunning()"),(scenario,log(peer))
+            assert "entered combat" in log(peer),log(peer)
+            assert counts[b"X"]==1
+        actor.execute(b"fight(false)")
+        step(160)
+        assert not any(c.eval(b"a:syncRunning()") for c in (actor,peer))
+        assert not counts[b"U"] and not counts[b"Q"] and counts[b"J"]<=1,counts
+        assert "Retry" not in log(peer) and "Timed out" not in log(peer),log(peer)
+        assert version(receiver)==before
+    print("Combat on either side, invitation, lost cancellation, throttling and active repair")
+
+
 def test_dictionary():
     for scenario in ("different", "mismatch", "legacy", "reverse", "damage"):
         reset()
@@ -401,6 +449,7 @@ def test_dictionary():
 
 def run():
     global drop, corrupt
+    test_combat()
     test_dictionary()
     test_stream()
     test_throttle()
@@ -517,7 +566,8 @@ def run():
     pair(a,b)
     step(4)
     a.execute(b"fight(true)")
-    b.execute(b'a:syncCommand("stop")')
+    step(.3)
+    assert not b.eval(b"a:syncRunning()")
     packets=len(traffic)
     step(70)
     assert packets==len(traffic) and not b.eval(b"a:syncRunning()")

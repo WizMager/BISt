@@ -3,7 +3,8 @@
 -- and data. K acknowledges verified data. X cancels the session.
 -- In 2.7+ I/Y negotiate streams: W probes whispers, J requests a batch,
 -- T carries a numbered packet, U requests missing packets. Older clients
--- use R/D for per-list transfers.
+-- use R/D for per-list transfers. In 2.9+ H/A checks the peer is still
+-- transferring before requesting a retransmission after a stall.
 local addon, L = BIStAddon, BIStAddon.L
 local prefix, chunk, maxBody = "BIStSync2", 200, 65536
 local forever = WOW_PROJECT_ID == (WOW_PROJECT_FOREVER or 18)
@@ -218,7 +219,9 @@ local function send(key, message, direct)
     sampled = now
     local reserve = op=="F" and 2 or (op=="P" and 1 or 0)
     local ready = math.max(blockedUntil, now + (1+reserve-credits)*refill)
-    if not direct and ready > now then return false, nil, ready end
+    -- A closing session cannot queue X for the next update. Use the
+    -- reserved headroom once, still respecting any server backoff.
+    if not direct and ready > now and (op~="X" or blockedUntil>now) then return false, nil, ready end
 
     local ok, result, wrapped
     local ch = channel(key)
@@ -275,7 +278,13 @@ local function control(op, args, success)
 end
 
 stop = function(text, cancel)
-    if cancel and session and session.peer and not InCombatLockdown() then packet("X") end
+    if cancel and session and session.peer then
+        local reason = text==L.SyncCombat and "combat" or nil
+        local sent = packet("X",reason)
+        if not sent and session.directSeen and public[session.peer.key] and canWhisper() then
+            directPacket("X",reason)
+        end
+    end
     chat(text)
     session, current, rx = nil, nil, nil
     show(text)
@@ -322,7 +331,7 @@ local function probe(key, name, token, now)
         if when < first then first = when end
         if when > last then last = when end
     end
-    local version = (addon.AddonNameAndVersion or ""):match("%d+%.%d+%.%d+") or "2.8.1"
+    local version = (addon.AddonNameAndVersion or ""):match("%d+%.%d+%.%d+") or "2.9.0"
     if send(key, table.concat({"P",token,playerID,first,last,version}," ")) then
         offered[id] = {token=token, at=now, untilTime=now+130, guild=guildID()}
     end
@@ -354,6 +363,8 @@ local function found(key, name, args)
 end
 
 local function invite(key, name, token, target, now)
+    local guard = target:sub(-2)==" H"
+    if guard then target=target:sub(1,-3) end
     local id,requested = target:match("^(%x+) S (%x+)$")
     local stream = target==playerID.." S" or (id==playerID and #requested==8)
     if not stream and target ~= playerID then return end
@@ -372,6 +383,7 @@ local function invite(key, name, token, target, now)
     end
     begin("invite", token)
     session.stream=stream
+    session.guard=guard and stream
     session.dict=requested==dictionaryID and dictionaryID or nil
     session.peer = {key=key, name=name, channel=label(key)}
     session.deadline = now+30
@@ -381,7 +393,7 @@ end
 
 function addon:selectSyncPeer(peer)
     if not session or session.mode~="search" or session.players[peer.id] ~= peer then return end
-    if InCombatLockdown() then return stop(L.SyncCombat) end
+    if InCombatLockdown() then return stop(L.SyncCombat,true) end
     if self:isImportBusy() then return stop(L.SyncImport) end
     local selected
     for key, name in pairs(peer.channels) do
@@ -396,6 +408,8 @@ function addon:selectSyncPeer(peer)
     session.stream=tonumber(major)>2 or (major=="2" and tonumber(minor)>=7)
     if tonumber(major)>2 or (major=="2" and tonumber(minor)>=8) then session.dict=dictionaryID end
     local suffix=session.dict and " S "..session.dict or (session.stream and " S" or "")
+    session.guard=tonumber(major)>2 or (major=="2" and tonumber(minor)>=9)
+    if session.guard then suffix=suffix.." H" end
     control("I", peer.id..suffix, function() session.deadline=GetTime()+40 end)
 end
 
@@ -411,7 +425,7 @@ end
 
 function addon:answerSync(accept)
     if not session or session.mode ~= "invite" or session.control then return end
-    if InCombatLockdown() then return stop(L.SyncCombat) end
+    if InCombatLockdown() then return stop(L.SyncCombat,true) end
     if not available(session.peer.key,session.peer.name) then return stop(L.SyncLost) end
     if not accept then
         packet("N")
@@ -656,6 +670,12 @@ local function receiveStream(args,now)
     rx.stream[n],rx.count=data,rx.count+1
     rx.tries, rx.deadline=0,now+15
     if n==total and rx.count<total then rx.deadline=now+2 end
+    -- A receiver with no outgoing lists has an idle send queue. Let the
+    -- sender know it is still listening, without delaying any data packets.
+    if session.guard and session.tx.confirmed and rx.count<total and now>=(rx.nextReceipt or 0) then
+        session.reply=true
+        rx.nextReceipt=now+9
+    end
     progress(rx,L.SyncReceive,rx.sender,rx.count)
     if rx.count==total then
         rx.done,rx.request,rx.repair=rx.total,nil,nil
@@ -760,7 +780,16 @@ end
 
 local function receive(op, args, now)
     local tx = session.tx
-    if op=="K" then
+    if op=="H" and session.guard then
+        session.reply=true
+        tx.receiptDeadline=nil
+    elseif op=="A" and session.guard then
+        if session.checkUntil then
+            session.checkUntil=nil
+            session.readyToRetry=true
+        end
+        if tx.stream and not tx.confirmed then tx.receiptDeadline=now+26 end
+    elseif op=="K" then
         tx.confirmed = true
     elseif op=="Q" then
         tx.page = 1
@@ -830,6 +859,13 @@ local function transmit(now)
         directPacket("W")
     elseif rx.ack then
         if emit("K") then rx.ack=nil end
+    elseif session.reply then
+        if emit("A") then session.reply=nil end
+    elseif session.checkPeer then
+        if emit("H") then
+            session.checkPeer=nil
+            session.checkUntil=now+8
+        end
     elseif rx.query then
         if emit("Q") then rx.query=nil end
     elseif rx.repair then
@@ -919,7 +955,7 @@ end
 
 update = function()
     local now = GetTime()
-    if InCombatLockdown() then return stop(L.SyncCombat) end
+    if InCombatLockdown() then return stop(L.SyncCombat,true) end
     if session.mode=="search" then return search(now) end
     if now>=session.deadline then return stop(L.SyncTimeout.." / "..session.peer.name,true) end
     if now>=(session.recheck or 0) then
@@ -945,16 +981,24 @@ update = function()
             end
         until debugprofilestop()-start>=3
     end
-    if not rx.complete then
-        if rx.needed and rx.total==rx.done then
+    local stalled = not rx.complete and now>=rx.deadline and not (rx.needed and rx.total==rx.done)
+    if not stalled then
+        session.checkPeer,session.checkUntil,session.readyToRetry=nil,nil,nil
+        if not rx.complete and rx.needed and rx.total==rx.done then
             if not addon:isImportBusy() then verify() end
             if not session then return end
-        elseif now>=rx.deadline then
-            if rx.tries>=2 then return stop(L.SyncTimeout.." / "..(rx.needed and L.SyncReceive or L.SyncChecking).." / "..rx.sender,true) end
-            rx.tries, rx.deadline = rx.tries+1, now+35
-            chat(L.SyncRetry.." "..rx.tries.."/2 / "..rx.sender)
-            if rx.needed then requestMissing() else rx.query=true end
         end
+    elseif rx.tries>=2 then
+        return stop(L.SyncTimeout.." / "..(rx.needed and L.SyncReceive or L.SyncChecking).." / "..rx.sender,true)
+    elseif session.guard and not session.readyToRetry then
+        -- If combat blocked the final X, never restart an abandoned transfer.
+        if not session.checkUntil then session.checkPeer=true
+        elseif now>=session.checkUntil then return stop(rx.sender.." / "..L.SyncLost,true) end
+    else
+        session.readyToRetry=nil
+        rx.tries, rx.deadline = rx.tries+1, now+35
+        chat(L.SyncRetry.." "..rx.tries.."/2 / "..rx.sender)
+        if rx.needed then requestMissing() else rx.query=true end
     end
     if rx.complete and not rx.ack and tx.confirmed then
         local result
@@ -966,6 +1010,9 @@ update = function()
             result = current.digest==rx.digest and L.SyncSame or L.SyncCurrent
         end
         return stop(rx.sender.." / "..result)
+    end
+    if not tx.confirmed and tx.receiptDeadline and now>=tx.receiptDeadline then
+        return stop(rx.sender.." / "..L.SyncLost,true)
     end
     if not tx.confirmed and now>tx.deadline then return stop(L.SyncTimeout.." / "..L.SyncSend.." "..rx.sender,true) end
     if now>=session.nextSend then
@@ -1001,7 +1048,7 @@ end
 
 local function onEvent(_,event,tag,message,ch,sender)
     if event=="PLAYER_REGEN_DISABLED" then
-        if session then stop(L.SyncCombat) end
+        if session then stop(L.SyncCombat,true) end
         return
     end
     if not readable(tag) or tag~=prefix then return end
@@ -1023,12 +1070,15 @@ local function onEvent(_,event,tag,message,ch,sender)
         if op=="P" and not session.finished then found(key,name,args) end
         return
     end
+    if op=="X" and name==session.peer.name and (key==session.peer.key or
+        (session.mode=="transfer" and session.stream and ch=="WHISPER")) then
+        return stop(name.." / "..(args=="combat" and L.SyncPeerCombat or L.SyncStop))
+    end
     if session.stream and ch=="WHISPER" and name==session.peer.name then
         if op=="W" then session.directSeen=true return end
         if op=="T" and session.mode=="transfer" and rx.direct then return receive(op,args,now) end
     end
     if key~=session.peer.key or name~=session.peer.name then return end
-    if op=="X" then return stop(name.." / "..L.SyncStop) end
     if session.mode=="waiting" then
         if op=="Y" then
             session.dict=session.dict and args=="S "..session.dict and session.dict or nil

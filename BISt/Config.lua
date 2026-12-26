@@ -47,6 +47,7 @@ function BIStAddon:selectDataset()
         if not saved and char.phase_index == 2 and (opt.group or opt.value) == "Budget" then selected = opt end
     end
     self.selectedSet = selected.value
+    self.selectedOption, self.rankSources = selected, nil
     BISt_bislists, BISt_items = dataset.lists, dataset.items[selected.group or selected.value]
     BISt_phases_string = selected.text
 end

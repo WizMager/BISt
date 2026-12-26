@@ -26,6 +26,7 @@ BIStAddon.translations.esMX = {
     ["SyncInvalid"] = "Datos inválidos. Se conservan las listas.",
     ["SyncNone"] = "Sin respuesta. Comprueba las versiones y reintenta fuera de combate.",
     ["SyncOff"] = "Sin canales. Únete a un grupo o revisa tus amigos en línea.",
+    ["SyncPeerCombat"] = "El jugador ha entrado en combate. Sincronización detenida.",
     ["SyncCombat"] = "Vuelve a intentarlo fuera de combate.",
     ["SyncTimeout"] = "Tiempo agotado. Inténtalo de nuevo.",
     ["SyncCatalog"] = "Listas incompletas. Importa primero.",

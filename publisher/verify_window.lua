@@ -269,3 +269,134 @@ findButton(addon.L.SyncNo):fire("OnClick")
 assert(accepted==false)
 addon:drawSync(nil,"")
 print("Verified player selection, pagination, pending state and confirmation with closed main window")
+
+-- Exercise the real hover hooks, using deliberately different source ranks.
+local shift=false
+function IsShiftKeyDown() return shift end
+function Frame:IsForbidden() return false end
+function Frame:GetScale() return 1 end
+function Frame:GetEffectiveScale() return 1 end
+function Frame:GetBottom() return self.bottom or 800 end
+function Frame:GetLeft() return 500 end
+function Frame:GetRight() return 830 end
+function Frame:GetFrameStrata() return "TOOLTIP" end
+function Frame:GetUnboundedStringWidth() return #self.text*6 end
+function Frame:GetItem() return "Item", self.link end
+function Frame:SetTextColor(r,g,b) self.r,self.g,self.b=r,g,b end
+GameTooltip,ItemRefTooltip=CreateFrame("GameTooltip"),CreateFrame("GameTooltip")
+dofile("BISt/BISt.lua")
+addon:initBISt()
+local function sets(names)
+    local result={}
+    for i,entry in ipairs(names) do
+        local hex=entry[1]:gsub(".",function(c) return string.format("%02x",c:byte()) end)
+        local data=table.concat(rows,";"):gsub("^Head:[^:]+:", "Head:"..entry[2]..":")
+        if entry[3] then data=data:gsub("Weapon:[^:]+:",entry[3]) end
+        result[i]=hex.."="..data
+    end
+    return "2026-12-16 07:54 UTC|"..table.concat(result,"/")
+end
+BIStGuildLists={
+    ["wh|Mage|Arcane|Sets"]=sets({{"Raid BiS","31,32,33","Weapon:40:"},
+        {"Pre-Raid BiS","34,35"},{"Budget Pre-Raid","36"}}),
+    ["wowtbc|Mage|Arcane|Sets"]=sets({{"T1","32,30,31","Weapon 2H:41,40:"},
+        {"Pre Raid","35,34"},{"Pre Raid (Realistic)","35,36"},{"Level 50","31"}}),
+    ["wh|Priest|Holy|Sets"]=sets({{"Raid Best in Slot","32,31"}}),
+    ["wh|Warrior|Protection|Sets"]=sets({{"Balanced","31,39"},{"Offensive","39,38,31"},{"Defensive","39,31"}}),
+}
+addon:loadFreshLists()
+local char=addon.db.char
+char.setChoices["wh|Warrior|Protection"]="Defensive"
+char.filter_mode="none"
+char.highlight_mode="class"
+char.show_tooltips=true
+local function phase(src,choice)
+    char.data_source=src
+    char.setChoices[src.."|Mage|Arcane"]=choice
+    addon:selectDataset()
+    addon:refreshVisibleTooltip()
+end
+local function hover(tip,id)
+    tip.link="item:"..id
+    tip:fire("OnTooltipSetItem")
+    for _,f in ipairs(frames) do if f.lines then return f end end
+end
+local function ranks(tip,n,wh,tbc)
+    local cells=tip.lines[n]
+    assert(tip:IsShown() and cells[1]:IsShown() and cells[2]:IsShown() and cells[3]:IsShown())
+    assert(cells[2].text==wh and cells[3].text==tbc,cells[2].text.."/"..cells[3].text)
+    assert(cells[2].points.TOP.x<cells[3].points.TOP.x)
+end
+phase("wowtbc","T1")
+local tip=hover(GameTooltip,31)
+ranks(tip,1,"Wowhead","wowtbc.gg")
+ranks(tip,3,"1","3")
+ranks(tip,5,"2","-")
+local function setShift(pressed,key)
+    shift=pressed
+    tip:fire("OnEvent","MODIFIER_STATE_CHANGED",key or "LSHIFT",pressed and 1 or 0)
+end
+local function green(rank) return "|cff55f580"..rank.."|r" end
+local function star(rank) return rank.."|cffffcc55*|r" end
+ranks(tip,7,star(1),"-")
+assert(tip.lines[8][1].text:find(addon.L.ShiftSets,1,true))
+local closedHeight=tip:GetHeight()
+UIParent:SetWidth(1920)
+GameTooltip.bottom=closedHeight+4
+setShift(true)
+assert(tip.points.TOPLEFT.x==3)
+assert(tip:GetHeight()>closedHeight)
+ranks(tip,7,"1","-")
+for i,name in ipairs({"Balanced","Offensive","Defensive"}) do
+    local cells=tip.lines[7+i]
+    assert(cells[1].text==name and cells[1]:IsShown() and not cells[3]:IsShown())
+end
+assert(tip.lines[8][2].text==green(1) and tip.lines[9][2].text=="3" and tip.lines[10][2].text=="2")
+setShift(false)
+assert(tip:GetHeight()==closedHeight and not tip.lines[9][1]:IsShown())
+assert(tip.points.TOPLEFT.x==0 and not tip.lines[9].branch:IsShown())
+GameTooltip.bottom=nil
+ranks(tip,7,star(1),"-")
+char.class_index,char.spec_index=9,3
+char.data_source="wh"
+addon:selectDataset()
+addon:refreshVisibleTooltip()
+ranks(tip,7,star(2),"-")
+setShift(true,"RSHIFT")
+ranks(tip,7,"2","-")
+assert(tip.lines[8][2].text==green(1))
+hover(ItemRefTooltip,38)
+ranks(tip,3,"2","-")
+assert(tip.lines[4][2].text=="-" and tip.lines[5][2].text==green(2) and tip.lines[6][2].text=="-")
+setShift(false,"RSHIFT")
+ranks(tip,3,star(2),"-")
+ItemRefTooltip:Hide()
+setShift(true)
+assert(not tip:IsShown())
+char.class_index,char.spec_index=3,1
+phase("wowtbc","T1")
+hover(GameTooltip,31)
+assert(tip.lines[8][1].text=="Balanced" and tip.lines[8][1]:IsShown())
+setShift(false)
+print("Verified Shift hover, collapsed best rank, selected set, missing ranks and right Shift")
+assert(tip.lines[3][1].g==0.964)
+char.filter_mode="class"
+addon:refreshVisibleTooltip()
+assert(not tip.lines[4][1]:IsShown())
+phase("wh","Raid BiS")
+ranks(tip,3,"1","3")
+ranks(hover(GameTooltip,30),3,"-","2")
+ranks(hover(GameTooltip,33),3,"3","-")
+ranks(hover(GameTooltip,40),3,"1","2")
+assert(not tip.lines[4][1]:IsShown())
+phase("wh","Pre-Raid BiS")
+assert(not tip:IsShown())
+ranks(hover(ItemRefTooltip,34),3,"1","2")
+phase("wowtbc","Pre Raid (Realistic)")
+ranks(hover(ItemRefTooltip,36),3,"1","2")
+phase("wowtbc","Level 50")
+ranks(hover(GameTooltip,31),3,"-","1")
+char.show_tooltips=false
+addon:refreshVisibleTooltip()
+assert(not tip:IsShown())
+print("Verified two-column raid, pre-raid and budget ranks, slot merging, filters and missing items")
