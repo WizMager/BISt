@@ -70,7 +70,7 @@ local function comparisonIndexes(addon)
                     local index = data.items[opt.group or opt.value]
                     if index and family(opt)==phase then
                         if not groups[index] then
-                            groups[index]={items=index, specs={}}
+                            groups[index]={source=source, items=index, specs={}}
                             result[#result+1]=groups[index]
                         end
                         local variants = specs[key] or {wh={}, wowtbc={}}
@@ -93,9 +93,11 @@ local function collectRows(itemId)
     local addon=BIStAddon
     if not addon.selectedOption then return end
     addon.rankSources=addon.rankSources or comparisonIndexes(addon)
-    local rows, byKey = {}, {}
+    local char=addon.db.char
+    local only=char.compare_sources==false and char.data_source or nil
+    local rows, byKey = {only=only}, {}
     for _, group in ipairs(addon.rankSources) do
-        local entries=group.items[itemId]
+        local entries=(not only or group.source==only) and group.items[itemId]
         if entries then
             for _, spec in ipairs(entries) do
                 local key=spec.class_name.."|"..spec.spec_name
@@ -168,6 +170,7 @@ end
 local function populate(tip, rows, itemId, expanded)
     local pad, height, count, labelWidth=10,9,0,0
     local fullWidth=0
+    local singleColumn=rows.only and (rows.only=="wh" and 2 or 3)
     local function line(label, r,g,b, wh,tbc,indent,detail)
         count=count+1
         local cells=tip.lines[count]
@@ -204,11 +207,12 @@ local function populate(tip, rows, itemId, expanded)
             local value=wh
             if col==3 then value=tbc end
             -- false leaves the other site's detail column empty, nil means unranked.
-            if value~=false and (wh or tbc or detail) then
+            if (not singleColumn or col==singleColumn) and value~=false and (wh or tbc or detail) then
                 cell:SetText(value and tostring(value) or "-")
                 if value then cell:SetTextColor(r,g,b) else cell:SetTextColor(0.55,0.6,0.65) end
                 cell:ClearAllPoints()
-                cell:SetPoint("TOP",tip,"TOPRIGHT",-pad-(3.5-col)*tip.columnWidth,-height)
+                local offset=singleColumn and 0.5 or (3.5-col)
+                cell:SetPoint("TOP",tip,"TOPRIGHT",-pad-offset*tip.columnWidth,-height)
                 cell:Show()
             else
                 cell:Hide()
@@ -258,7 +262,8 @@ local function populate(tip, rows, itemId, expanded)
         for _, cell in ipairs(tip.lines[i]) do cell:Hide() end
         if tip.lines[i].branch then tip.lines[i].branch:Hide() end
     end
-    tip.minWidth=math.ceil(math.max(fullWidth,labelWidth+2*tip.columnWidth+8))+2*pad
+    local ranksWidth=(singleColumn and 1 or 2)*tip.columnWidth
+    tip.minWidth=math.ceil(math.max(fullWidth,labelWidth+ranksWidth+8))+2*pad
     tip:SetHeight(height+7)
 end
 
@@ -298,6 +303,12 @@ local function renderRanks()
     tip.expanded=tip.rows.expandable and IsShiftKeyDown() or false
     populate(tip,tip.rows,shownItemId,tip.expanded)
     position(tip,host)
+end
+
+function BIStAddon:refreshOwnedTooltip(previous)
+    if shownItemId and previous[shownItemId] ~= BISt_char_equipment[shownItemId] then
+        renderRanks()
+    end
 end
 
 local function modifierChanged(tip, _, key)

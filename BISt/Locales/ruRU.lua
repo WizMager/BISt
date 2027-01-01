@@ -60,6 +60,7 @@ BIStAddon.translations.ruRU = {
     ["Mine"] = "Мой класс",
     ["Minimap"] = "Показывать значок у миникарты",
     ["ShowTips"] = "Показывать BiS в подсказках",
+    ["CompareSources"] = "Сравнивать Wowhead и wowtbc.gg",
     ["Slot"] = "Ячейка",
     ["Enh"] = "Чары",
     ["Priority"] = "Предметы по приоритету",

@@ -9,6 +9,7 @@ local defaults = {
     minimap = { hide = false },
     minimap_icon = true,
     show_tooltips = true,
+    compare_sources = true,
     highlight_mode = "class",
     filter_mode = "none",
 }

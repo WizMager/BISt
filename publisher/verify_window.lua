@@ -18,6 +18,10 @@ function CreateFrame(kind, name, parent)
     frames[#frames+1] = f
     return f
 end
+function Frame:RegisterEvent(event)
+    self.events = self.events or {}
+    self.events[event] = true
+end
 function Frame:RegisterForClicks(...) self.clicks=table.concat({...}, ",") end
 function Frame:SetFocus() self.focused=true end
 function Frame:ClearFocus() self.focused=false self:fire("OnEditFocusLost") end
@@ -243,8 +247,8 @@ for i=1,7 do
 end
 local index=#frames+1
 addon:drawSync(players,"Searching")
-local function findButton(label)
-    for i=index,#frames do
+local function findButton(label,first)
+    for i=first or index,#frames do
         local f=frames[i]
         if f.kind=="Button" and f.label and f.label.text==label then return f end
     end
@@ -286,6 +290,79 @@ function Frame:SetTextColor(r,g,b) self.r,self.g,self.b=r,g,b end
 GameTooltip,ItemRefTooltip=CreateFrame("GameTooltip"),CreateFrame("GameTooltip")
 dofile("BISt/BISt.lua")
 addon:initBISt()
+
+-- Exercise the inventory watcher without waiting for a bag change at login.
+dofile("BISt/Core.lua")
+local bags, equipped = {[0]={101},[4]={102},[5]={103}}, {[1]=101}
+NUM_BAG_SLOTS=4
+C_Container={
+    GetContainerNumSlots=function(bag) return #(bags[bag] or {}) end,
+    GetContainerItemID=function(bag,slot) return bags[bag][slot] end,
+}
+function GetInventoryItemID(unit,slot)
+    assert(unit=="player")
+    return equipped[slot]
+end
+addon:initEquipmentWatcher()
+local watcher=frames[#frames]
+local function scan(event)
+    if event then
+        assert(watcher.events[event])
+        watcher:fire("OnEvent",event)
+    end
+    assert(watcher:IsShown())
+    watcher:fire("OnUpdate")
+    assert(not watcher:IsShown())
+end
+scan()
+assert(BISt_char_equipment[101]==2 and BISt_char_equipment[102]==1 and not BISt_char_equipment[103])
+addon:createMainFrame()
+checkGrid()
+assert(firstItem.itemID==101 and firstItem.check:IsShown())
+for _,f in ipairs(frames) do
+    if f.itemID and f:IsShown() then
+        assert(f.check:IsShown()==(f.itemID==101 or f.itemID==102))
+    end
+end
+GameTooltip.link="item:101"
+GameTooltip:fire("OnTooltipSetItem")
+local function hasLine(text)
+    for _,f in ipairs(frames) do
+        if f.lines and f:IsShown() then
+            for _,cells in ipairs(f.lines) do
+                if cells[1]:IsShown() and cells[1].text==text then return true end
+            end
+        end
+    end
+end
+assert(hasLine(addon.L.Equipped))
+equipped[1]=nil
+scan("PLAYER_EQUIPMENT_CHANGED")
+assert(firstItem.check:IsShown() and hasLine(addon.L.InBag))
+bags[0]={}
+scan("BAG_UPDATE")
+assert(not firstItem.check:IsShown() and not hasLine(addon.L.InBag))
+GameTooltip:fire("OnHide")
+bags[0]={105}
+scan("BAG_UPDATE")
+firstSlider:fire("OnValueChanged",4)
+assert(firstItem.itemID==105 and firstItem.check:IsShown())
+bags[0]={}
+scan("BAG_UPDATE")
+checkGrid()
+assert(firstItem.itemID==105 and not firstItem.check:IsShown())
+equipped[18]=105
+scan("PLAYER_EQUIPMENT_CHANGED")
+assert(firstItem.itemID==105 and firstItem.check:IsShown() and #pending==0)
+main:Hide()
+equipped[18],bags[4]=nil,{}
+scan("PLAYER_ENTERING_WORLD")
+addon:createMainFrame()
+checkGrid()
+assert(firstItem.itemID==101 and not firstItem.check:IsShown())
+main:Hide()
+print("Verified login, equipped and bag checks, tooltip changes, delayed loads and slider position")
+
 local function sets(names)
     local result={}
     for i,entry in ipairs(names) do
@@ -379,6 +456,39 @@ hover(GameTooltip,31)
 assert(tip.lines[8][1].text=="Balanced" and tip.lines[8][1]:IsShown())
 setShift(false)
 print("Verified Shift hover, collapsed best rank, selected set, missing ranks and right Shift")
+local compare=findButton(addon.L.CompareSources,firstSetting)
+assert(compare.checked and char.compare_sources)
+local right=tip.lines[1][3].points.TOP.x
+local function single(n,col,text)
+    local cells=tip.lines[n]
+    assert(tip:IsShown() and cells[1]:IsShown() and cells[col]:IsShown())
+    assert(cells[col].text==text and cells[col].points.TOP.x==right)
+    assert(not cells[5-col]:IsShown())
+end
+setShift(true)
+compare:fire("OnClick")
+assert(not char.compare_sources and not compare.checked)
+single(1,3,"wowtbc.gg")
+single(3,3,"3")
+assert(not tip.lines[4][1]:IsShown() and not tip.lines[8].branch:IsShown())
+hover(GameTooltip,33)
+assert(not tip:IsShown())
+phase("wh","Raid BiS")
+single(1,2,"Wowhead")
+single(3,2,"3")
+hover(GameTooltip,31)
+single(3,2,"1")
+single(8,2,green(1))
+setShift(false)
+single(7,2,star(1))
+hover(GameTooltip,30)
+assert(not tip:IsShown())
+compare:fire("OnClick")
+ranks(tip,3,"-","2")
+phase("wowtbc","T1")
+hover(GameTooltip,31)
+ranks(tip,3,"1","3")
+print("Verified live comparison checkbox, single-source headers, ranks, hidden items and Shift")
 assert(tip.lines[3][1].g==0.964)
 char.filter_mode="class"
 addon:refreshVisibleTooltip()
@@ -400,3 +510,11 @@ char.show_tooltips=false
 addon:refreshVisibleTooltip()
 assert(not tip:IsShown())
 print("Verified two-column raid, pre-raid and budget ranks, slot merging, filters and missing items")
+
+compare:fire("OnClick")
+addon:initDb()
+assert(addon.db.char==char and char.compare_sources==false)
+BIStCharDB={class_index=3,spec_index=1,data_source="wh",setChoices={}}
+addon:initDb()
+assert(addon.db.char.compare_sources==true and char.compare_sources==false)
+print("Verified per-character comparison preference and default")

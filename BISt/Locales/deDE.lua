@@ -60,6 +60,7 @@ BIStAddon.translations.deDE = {
     ["Mine"] = "Eigene Klasse",
     ["Minimap"] = "Minikartensymbol anzeigen",
     ["ShowTips"] = "BiS in Gegenstandstooltips anzeigen",
+    ["CompareSources"] = "Wowhead und wowtbc.gg vergleichen",
     ["Slot"] = "Platz",
     ["Enh"] = "VZ",
     ["Priority"] = "Gegenstände nach Priorität",

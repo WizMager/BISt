@@ -82,8 +82,8 @@ local function newItemButton()
     btn.tex:SetTexCoord(0.08, 0.92, 0.08, 0.92)
     W.roundIcon(btn, btn.tex, true)
     btn.check = btn:CreateTexture(nil, "OVERLAY")
-    btn.check:SetSize(18, 18)
-    btn.check:SetPoint("BOTTOMRIGHT", 3, -3)
+    btn.check:SetAllPoints(btn)
+    btn.check:SetTexCoord(0.06, 0.94, 0.10, 0.90)
     btn.check:SetTexture("Interface\\AddOns\\BISt\\checkmark-16.tga")
     btn.check:Hide()
     btn.boe = btn:CreateTexture(nil, "OVERLAY")
@@ -102,9 +102,22 @@ local function getItemButton()
     return btn
 end
 
+local function updateCheck(btn)
+    if BISt_char_equipment[btn.itemID] then
+        btn.check:Show()
+    else
+        btn.check:Hide()
+    end
+end
+
+function BIStAddon:refreshItemChecks()
+    if not main_frame or not main_frame:IsShown() then return end
+    -- Keep row sliders and pending item loads intact.
+    for i = 1, itemN do updateCheck(itemPool[i]) end
+end
+
 local function clearItem(btn)
     btn.tex:SetTexture(nil)
-    btn.check:Hide()
     btn.boe:Hide()
     W.color(btn.rim, "SetVertexColor", C.border)
     btn:SetScript("OnEnter", nil)
@@ -121,9 +134,10 @@ local function itemInfo(item_id)
     return {}
 end
 
-local function fillItemButton(btn, item_id, withCheck)
+local function fillItemButton(btn, item_id)
     clearItem(btn)
     btn.itemID = item_id
+    updateCheck(btn)
     local generation = drawGeneration
     local it = Item:CreateFromItemID(item_id)
     if not it:GetItemID() then return end
@@ -140,7 +154,6 @@ local function fillItemButton(btn, item_id, withCheck)
             btn.rim:SetVertexColor(qc.r, qc.g, qc.b)
         end
         if bindType == 2 then btn.boe:Show() end
-        if withCheck then btn.check:Show() end
         btn.itemLink = link
         btn:SetScript("OnEnter", function(self)
             GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
@@ -247,8 +260,8 @@ end
 
 -- Some item and enchant IDs may not be available on this client build.
 -- Let the other cells render even if the client's loader rejects one ID.
-local function loadIcon(fill, button, id, checked)
-    local ok, err = pcall(fill, button, id, checked)
+local function loadIcon(fill, button, id)
+    local ok, err = pcall(fill, button, id)
     if not ok then
         button.tex:SetTexture(134400)
         reportDrawError(err)
@@ -268,7 +281,7 @@ local function drawItems(slot, top, row)
         for i, btn in ipairs(buttons) do
             local id = slot[offset + i]
             if isHorde and BISt_horde_to_ali then id = BISt_horde_to_ali[id] or id end
-            loadIcon(fillItemButton, btn, id, BISt_char_equipment[id] ~= nil)
+            loadIcon(fillItemButton, btn, id)
         end
     end
     render(0)

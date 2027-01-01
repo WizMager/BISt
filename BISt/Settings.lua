@@ -104,6 +104,13 @@ local function build(mf)
             BIStAddon:refreshVisibleTooltip()
         end)
 
+    local cbCompare = makeCheck("CompareSources",
+        function() return db.compare_sources end,
+        function(v)
+            db.compare_sources = v
+            BIStAddon:refreshVisibleTooltip()
+        end)
+
     card:SetHeight(-y + 16)
 
     overlay.refresh = function()
@@ -115,6 +122,7 @@ local function build(mf)
         for m, r in pairs(flRadios) do r:SetSelected(m == db.filter_mode) end
         cbMinimap:SetChecked(db.minimap_icon)
         cbTooltips:SetChecked(db.show_tooltips)
+        cbCompare:SetChecked(db.compare_sources)
     end
 
     mf.settingsPanel = overlay

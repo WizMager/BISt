@@ -60,6 +60,7 @@ BIStAddon.translations.zhCN = {
     ["Mine"] = "我的职业",
     ["Minimap"] = "显示小地图图标",
     ["ShowTips"] = "在物品提示中显示 BiS",
+    ["CompareSources"] = "对比 Wowhead 和 wowtbc.gg",
     ["Slot"] = "部位",
     ["Enh"] = "附魔",
     ["Priority"] = "按优先级排列的物品",

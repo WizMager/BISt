@@ -60,6 +60,7 @@ BIStAddon.translations.frFR = {
     ["Mine"] = "Ma classe",
     ["Minimap"] = "Afficher l’icône de la mini-carte",
     ["ShowTips"] = "Afficher les BiS dans les infobulles",
+    ["CompareSources"] = "Comparer Wowhead et wowtbc.gg",
     ["Slot"] = "Emplacement",
     ["Enh"] = "Ench.",
     ["Priority"] = "Objets par ordre de priorité",

@@ -60,6 +60,7 @@ BIStAddon.translations.esES = {
     ["Mine"] = "Mi clase",
     ["Minimap"] = "Mostrar el icono del minimapa",
     ["ShowTips"] = "Mostrar BiS en las descripciones",
+    ["CompareSources"] = "Comparar Wowhead y wowtbc.gg",
     ["Slot"] = "Ranura",
     ["Enh"] = "Enc.",
     ["Priority"] = "Objetos por prioridad",

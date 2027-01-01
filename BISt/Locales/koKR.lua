@@ -60,6 +60,7 @@ BIStAddon.translations.koKR = {
     ["Mine"] = "내 직업",
     ["Minimap"] = "미니맵 아이콘 표시",
     ["ShowTips"] = "아이템 툴팁에 BiS 표시",
+    ["CompareSources"] = "Wowhead 및 wowtbc.gg 비교",
     ["Slot"] = "부위",
     ["Enh"] = "마부",
     ["Priority"] = "우선순위별 아이템",

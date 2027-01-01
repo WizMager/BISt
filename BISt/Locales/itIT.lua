@@ -60,6 +60,7 @@ BIStAddon.translations.itIT = {
     ["Mine"] = "La mia classe",
     ["Minimap"] = "Mostra icona sulla minimappa",
     ["ShowTips"] = "Mostra BiS nei suggerimenti",
+    ["CompareSources"] = "Confronta Wowhead e wowtbc.gg",
     ["Slot"] = "Slot",
     ["Enh"] = "Inc.",
     ["Priority"] = "Oggetti per priorità",
